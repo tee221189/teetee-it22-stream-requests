@@ -25,6 +25,8 @@ export async function api(path, { body, auth = false, signal } = {}) {
     throw new Error(errorText('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'));
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || result === null) throw new Error(errorText(result?.error || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้', response.status));
+  if (!response.ok || result === null) {
+    throw Object.assign(new Error(errorText(result?.error || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้', response.status)), { status: response.status });
+  }
   return result;
 }

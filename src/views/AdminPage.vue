@@ -130,8 +130,8 @@ onMounted(async () => {
     await loadAdminSettings();
     rememberAdminKey();
     start();
-  } catch {
-    access.value = 'เปิดลิงก์ Admin ที่แสดงในหน้าต่างเซิร์ฟเวอร์';
+  } catch (error) {
+    access.value = error.status === 401 ? 'เปิดลิงก์ Admin ที่แสดงในหน้าต่างเซิร์ฟเวอร์' : error.message;
   }
 });
 </script>

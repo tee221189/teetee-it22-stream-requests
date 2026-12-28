@@ -14,7 +14,7 @@ import RequestForm from '../components/RequestForm.vue';
 import ViewerPlaybackControls from '../components/ViewerPlaybackControls.vue';
 import '../styles/viewer.css';
 
-const { queue, connected, adminAvailable, start: startQueue, update } = useQueue();
+const { queue, connected, checked, adminAvailable, start: startQueue, update } = useQueue();
 const tracks = ref([]);
 const sourceTab = ref('youtube');
 const selectedTrack = ref(null);
@@ -47,7 +47,7 @@ const bannedVideoIds = computed(() => {
 const maxDurationSeconds = computed(() => queue.value?.maxDurationSeconds ?? 300);
 const accepting = computed(() => connected.value && Boolean(queue.value?.accepting));
 const status = computed(() => {
-  if (!queue.value) return 'กำลังเชื่อมต่อ';
+  if (!queue.value && !checked.value) return 'กำลังเชื่อมต่อ';
   if (!connected.value) return 'กำลังเชื่อมต่อใหม่';
   return accepting.value ? 'เปิดรับคำขอ' : 'ปิดรับคำขอ';
 });

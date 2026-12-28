@@ -5,6 +5,7 @@ import { usePoll } from './usePoll.js';
 export function useQueue() {
   const queue = ref(null);
   const connected = ref(false);
+  const checked = ref(false);
   const adminAvailable = ref(false);
   let revision = 0;
   let events;
@@ -37,6 +38,8 @@ export function useQueue() {
         if (!signal.aborted && revision === requestedRevision) apply(snapshot);
       } catch {
         if (!signal.aborted && revision === requestedRevision) connected.value = false;
+      } finally {
+        if (!signal.aborted) checked.value = true;
       }
     })();
     try {
@@ -63,5 +66,5 @@ export function useQueue() {
     eventsController.abort();
   });
 
-  return { queue, connected, adminAvailable, start, update };
+  return { queue, connected, checked, adminAvailable, start, update };
 }
