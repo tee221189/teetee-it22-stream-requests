@@ -98,12 +98,13 @@ async function send(name) {
   busy.value = true;
   feedback.value = '';
   try {
-    const body = selectedTrack.value.source === 'youtube'
-      ? { youtube: selectedTrack.value, name }
-      : { id: selectedTrack.value.id, name };
+    const requestedTrack = selectedTrack.value;
+    const body = requestedTrack.source === 'youtube'
+      ? { youtube: requestedTrack, name }
+      : { id: requestedTrack.id, name };
     await update('request', { body });
-    recordRequest(selectedTrack.value);
-    selectedTrack.value = null;
+    recordRequest(requestedTrack);
+    if (selectedTrack.value === requestedTrack) selectedTrack.value = null;
     feedback.value = 'ส่งเพลงเข้าคิวแล้ว';
   } catch (error) {
     feedback.value = error.message;
