@@ -34,6 +34,7 @@ let player = null;
 let loadedItemId = null;
 let checkedDuration = false;
 let autoplayTimer = null;
+let errorSkipTimer = null;
 let disposed = false;
 let reportedPlaybackFailure = false;
 
@@ -62,17 +63,34 @@ function clearAutoplayTimer() {
   }
 }
 
+function clearErrorSkipTimer() {
+  if (errorSkipTimer) {
+    clearTimeout(errorSkipTimer);
+    errorSkipTimer = null;
+  }
+}
+
+function scheduleErrorSkip(itemId) {
+  clearErrorSkipTimer();
+  errorSkipTimer = setTimeout(() => {
+    errorSkipTimer = null;
+    if (disposed || activeYouTubeItem.value?.id !== itemId) return;
+    emit('playbackFailed', itemId);
+  }, 1500);
+}
+
 function scheduleAutoplayCheck() {
   clearAutoplayTimer();
   if (props.paused || !activeYouTubeItem.value || useFallbackAudio.value) return;
   autoplayTimer = setTimeout(() => {
     if (!player || !activeYouTubeItem.value || props.paused || useFallbackAudio.value) return;
     const state = player.getPlayerState?.();
-    if (state !== window.YT?.PlayerState?.PLAYING && state !== window.YT?.PlayerState?.BUFFERING) {
+    const YTState = window.YT?.PlayerState;
+    if (state !== YTState?.PLAYING && state !== YTState?.BUFFERING && state !== YTState?.ENDED) {
       needsInteraction.value = true;
       emit('statusChange', { state: 'blocked', message: 'กดเล่นเพื่อเปิดเสียง' });
     }
-  }, 1800);
+  }, 2800);
 }
 
 function syncFallbackAudio() {
@@ -99,10 +117,16 @@ function syncFallbackAudio() {
 }
 
 function syncPlayerState() {
-  if (!apiReady.value || !hostEl.value || reportedPlaybackFailure) return;
+  if (!apiReady.value || !hostEl.value) return;
   const current = activeYouTubeItem.value;
+  if (current && current.id !== loadedItemId) {
+    reportedPlaybackFailure = false;
+    clearErrorSkipTimer();
+  }
+  if (reportedPlaybackFailure) return;
   if (!current || useFallbackAudio.value) {
     clearAutoplayTimer();
+    clearErrorSkipTimer();
     loadedItemId = null;
     playerErrorText.value = '';
     if (!useFallbackAudio.value) needsInteraction.value = false;
@@ -132,6 +156,21 @@ function syncPlayerState() {
         onReady(event) {
           if (disposed || reportedPlaybackFailure) return;
           event.target.setVolume(props.volume);
+          const active = activeYouTubeItem.value;
+          if (!active || useFallbackAudio.value) {
+            event.target.stopVideo();
+            return;
+          }
+          if (loadedItemId !== active.id) {
+            loadedItemId = active.id;
+            checkedDuration = false;
+            if (props.paused) event.target.cueVideoById(active.track.videoId);
+            else {
+              event.target.loadVideoById(active.track.videoId);
+              scheduleAutoplayCheck();
+            }
+            return;
+          }
           if (props.paused) event.target.pauseVideo();
           else {
             event.target.playVideo();
@@ -143,6 +182,7 @@ function syncPlayerState() {
           if (disposed || reportedPlaybackFailure || !YTState || !activeYouTubeItem.value || useFallbackAudio.value) return;
           if (event.data === YTState.PLAYING) {
             clearAutoplayTimer();
+            clearErrorSkipTimer();
             needsInteraction.value = false;
             playerErrorText.value = '';
             emit('statusChange', { state: 'playing', message: '' });
@@ -156,9 +196,11 @@ function syncPlayerState() {
               }
             }
           } else if (event.data === YTState.BUFFERING) {
+            clearErrorSkipTimer();
             emit('statusChange', { state: 'loading', message: '' });
           } else if (event.data === YTState.ENDED) {
             clearAutoplayTimer();
+            clearErrorSkipTimer();
             emit('ended', activeYouTubeItem.value.id);
           }
         },
@@ -166,28 +208,31 @@ function syncPlayerState() {
           clearAutoplayTimer();
           if (disposed || reportedPlaybackFailure || !activeYouTubeItem.value || useFallbackAudio.value) return;
           const code = event.data;
+          const failedId = activeYouTubeItem.value.id;
           if (code === 5) {
             reportedPlaybackFailure = true;
             needsInteraction.value = false;
             playerErrorText.value = 'ตัวเล่น YouTube หยุดทำงาน (รหัส 5) กำลังข้ามรายการนี้';
-            emit('playbackFailed', activeYouTubeItem.value.id);
+            emit('playbackFailed', failedId);
             return;
           }
           if (code === 101 || code === 150 || code === 153) {
             if (!props.allowFallbackYtdlp) {
-              playerErrorText.value = 'เจ้าของคลิปไม่อนุญาตให้เล่นแบบฝัง (Embed) กดข้ามเพลงเพื่อเล่นเพลงถัดไปได้ทันที';
-              emit('statusChange', { state: 'error', message: 'คลิปนี้ปิดการฝัง (Embed)' });
-              emit('playerError', { id: activeYouTubeItem.value.id, message: playerErrorText.value });
+              playerErrorText.value = 'คลิปนี้ปิดการฝัง (Embed) กำลังข้ามไปเพลงถัดไปอัตโนมัติ...';
+              emit('statusChange', { state: 'error', message: 'ข้ามอัตโนมัติ (ปิดการฝัง)' });
+              emit('playerError', { id: failedId, message: playerErrorText.value });
+              scheduleErrorSkip(failedId);
               return;
             }
             playerErrorText.value = 'คลิปนี้ปิดการฝัง — กำลังสลับไปเล่นเสียงด้วย yt-dlp แทน...';
-            emit('embedBlocked', activeYouTubeItem.value.id);
+            emit('embedBlocked', failedId);
             return;
           }
-          const message = 'เล่นคลิป YouTube นี้ไม่ได้ (รหัส ' + code + ')';
+          const message = 'เล่นคลิป YouTube นี้ไม่ได้ (รหัส ' + code + ') กำลังข้ามไปเพลงถัดไป...';
           playerErrorText.value = message;
-          emit('statusChange', { state: 'error', message });
-          emit('playerError', { id: activeYouTubeItem.value.id, message });
+          emit('statusChange', { state: 'error', message: 'ข้ามอัตโนมัติ (รหัส ' + code + ')' });
+          emit('playerError', { id: failedId, message });
+          scheduleErrorSkip(failedId);
         },
       },
     });
@@ -258,6 +303,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true;
   clearAutoplayTimer();
+  clearErrorSkipTimer();
   if (player?.destroy) {
     try { player.destroy(); } catch {}
   }
@@ -266,7 +312,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="headless && enabled && activeYouTubeItem" class="obs-yt-hidden" aria-hidden="true">
+  <div v-if="headless && enabled" v-show="activeYouTubeItem" class="obs-yt-hidden" aria-hidden="true">
     <div id="obs-youtube-iframe-host" ref="hostEl"></div>
   </div>
   <section v-else-if="!headless && enabled" class="panel yt-player-panel" aria-labelledby="yt-player-title">

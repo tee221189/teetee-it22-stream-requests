@@ -295,8 +295,7 @@ function enqueue(state, { id, youtube, name }) {
     track = trackInfo(localTrack);
   }
 
-  if (state.pending.length >= 30) problem(409, 'คิวเต็มแล้ว');
-  if ([state.current, ...state.pending].some(item => item?.track.id === track.id)) problem(409, 'เพลงนี้อยู่ในคิวแล้ว');
+  if (state.pending.length >= 100) problem(409, 'คิวเต็มแล้ว');
   const item = { id: randomUUID(), track, name: requester, audioStatus: 'ready' };
   if (!state.current) state.current = item;
   else state.pending.push(item);

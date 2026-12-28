@@ -80,8 +80,7 @@ onMounted(() => {
     </ObsWidget>
   </main>
   <YouTubePlayer
-    v-if="usesYouTubeIframe && accessKey"
-    :key="queueItem.id"
+    v-if="usesQueue && accessKey && queue?.playbackMode !== 'ytdlp'"
     ref="ytPlayer"
     headless
     :item="queueItem"

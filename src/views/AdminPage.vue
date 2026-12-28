@@ -109,6 +109,7 @@ async function autoAdvance(id, reason = '') {
     await update('admin', { auth: true, body: { action: 'skip', id } });
     if (reason) feedback.value = reason;
   } catch (error) {
+    if (error.message?.includes('เปลี่ยนแล้ว')) return;
     feedback.value = error.message;
   }
 }

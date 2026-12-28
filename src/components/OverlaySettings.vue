@@ -206,8 +206,7 @@ async function copyLink() {
           </ObsWidget>
         </div>
         <YouTubePlayer
-          v-if="autoPlay && isYouTubeIframe && previewQueueItem"
-          :key="previewQueueItem.id"
+          v-if="autoPlay && usesQueue && (cloudMode || playbackMode === 'iframe')"
           ref="ytPlayer"
           headless
           :item="previewQueueItem"

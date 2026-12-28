@@ -383,17 +383,16 @@ function enqueue(request, body) {
     track = publicTrack(localTrack);
   }
 
-  if (state.pending.length >= 30) fail(409, 'คิวเต็มแล้ว ลองอีกครั้งภายหลัง');
-  if ([state.current, ...state.pending].some(item => item?.track.id === track.id)) fail(409, 'เพลงนี้อยู่ในคิวแล้ว');
+  if (state.pending.length >= 100) fail(409, 'คิวเต็มแล้ว ลองอีกครั้งภายหลัง');
   const ip = clientIp(request);
   const now = Date.now();
   purgeExpired(cooldowns, now);
-  if (cooldowns.has(ip)) fail(429, 'รอ 10 วินาทีก่อนขอเพลงถัดไป');
+  if (cooldowns.has(ip)) fail(429, 'รอสักครู่ก่อนขอเพลงถัดไป');
   const next = structuredClone(state);
   next.pending.push({ id: randomUUID(), track, name, audioStatus });
   if (!next.current) advance(next);
   saveState(next);
-  cooldowns.set(ip, now + 10_000);
+  cooldowns.set(ip, now + 1_000);
 }
 function adminAction(body) {
   const next = structuredClone(state);
