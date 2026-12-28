@@ -1,0 +1,57 @@
+.overlay-settings { margin-top: 19px; }
+.overlay-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(188px, .7fr) minmax(0, 2fr);
+  gap: 20px;
+}
+.overlay-options { display: grid; gap: 14px; align-content: start; }
+.overlay-source { display: grid; gap: 7px; color: var(--muted); }
+.overlay-source select {
+  min-width: 0;
+  padding: .5rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  background: #1b172b;
+  font: inherit;
+  color: var(--ink);
+}
+.overlay-source-status { margin-top: 8px; font-size: .88rem; }
+.overlay-options fieldset { margin: 0; padding: 0; border: 0; }
+.overlay-options legend { margin-bottom: 8px; color: var(--muted); }
+.layout-option, .requester-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: .5rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  background: #1b172b;
+  cursor: pointer;
+}
+.layout-option + .layout-option { margin-top: 6px; }
+.layout-option:has(:checked) { border-color: var(--cyan); }
+.overlay-options input { margin: 0; accent-color: var(--cyan); }
+.overlay-preview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.overlay-preview-heading h3 { margin: 0; font-size: 1rem; }
+.overlay-preview-heading span { font-size: .85rem; }
+.overlay-preview {
+  display: grid;
+  place-items: center;
+  min-height: 132px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: .8rem;
+  background: repeating-conic-gradient(#1a1626 0% 25%, #241d32 0% 50%) 0 0 / 22px 22px;
+}
+.overlay-link { display: grid; gap: 7px; margin-top: 18px; }
+.overlay-link label, .overlay-link p { font-size: .88rem; }
+.overlay-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.overlay-link-row button { background: #263848; }
+.overlay-link .feedback { margin: 0; }
+
+@media (max-width: 690px) {
+  .overlay-settings-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 410px) {
+  .overlay-link-row { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,0 +1,30 @@
+.banner { display: block; width: 100%; height: auto; border: 1px solid #645273; border-radius: 1.1rem; box-shadow: 0 20px 60px #150d29a0; }
+.queue-column { display: grid; gap: 15px; }
+.search, .form-row label { display: grid; gap: 7px; color: var(--muted); font-size: .91rem; }
+.search { margin-bottom: 12px; }
+.song-option { width: 100%; text-align: left; }
+.song-option[aria-pressed="true"] { border-color: var(--pink); background: #37233e; }
+.select-icon { color: var(--pink); font-size: 1.2rem; }
+.selection { margin-bottom: 9px; color: var(--pink); overflow-wrap: anywhere; }
+form { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 15px; }
+.form-row { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px; }
+.primary { background: linear-gradient(120deg, #91f4f4, #ffafd9); border-color: transparent; color: #221731; font-weight: 750; }
+.now { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 14px; align-items: center; background: linear-gradient(120deg, #263949, #31223d); }
+.now h2 { font-size: .83rem; color: var(--cyan); margin-bottom: 3px; }
+.now strong { font-size: 1.28rem; }
+.disc { display: grid; height: 58px; place-items: center; font-size: 1.6rem; border-radius: 50%; background: repeating-radial-gradient(circle, #684166 0 3px, #502e50 4px 7px); border: 1px solid #bd75ac; color: #ffd7ec; }
+.library-list { padding: 0; margin: 0; list-style: none; display: grid; gap: 7px; max-height: 330px; overflow: auto; }
+@media (max-width: 370px) {
+  .form-row { grid-template-columns: 1fr; }
+}
+.viewer-header-actions, .viewer-control-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.viewer-header-actions { justify-content: flex-end; }
+.library-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
+.library-header h2 { margin-bottom: 0; }
+.source-tabs { display: flex; gap: 6px; }
+.source-tab { padding: .42rem .8rem; font-size: .88rem; border-radius: 99px; background: #1b172b; }
+.source-tab[aria-selected="true"] { border-color: var(--cyan); background: #263848; color: var(--cyan); font-weight: 700; }
+.yt-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+@media (max-width: 370px) {
+  .yt-search-row { grid-template-columns: 1fr; }
+}

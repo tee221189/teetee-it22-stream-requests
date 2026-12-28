@@ -1,0 +1,27 @@
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
+.volume { display: grid; gap: 7px; margin-top: 18px; max-width: 330px; color: var(--muted); font-size: .91rem; }
+.volume input { accent-color: var(--cyan); }
+.yt-player-panel { margin-bottom: 19px; }
+.yt-player-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.yt-player-header h2 { margin-bottom: 0; }
+.yt-frame-wrap { position: relative; width: min(100%, 640px); aspect-ratio: 16 / 9; border-radius: .75rem; overflow: hidden; border: 1px solid var(--border); background: #0f0c1a; }
+.yt-frame-wrap :deep(iframe) { width: 100%; height: 100%; border: 0; display: block; }
+.primary-btn { background: linear-gradient(120deg, #91f4f4, #ffafd9); border-color: transparent; color: #221731; font-weight: 750; }
+.danger-btn { border-color: #7b3c58; color: #ffb4ce; }
+.danger-btn:hover:not(:disabled) { border-color: var(--pink); background: #3b2036; }
+.queue-item-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.queue-item-actions button { padding: .42rem .65rem; font-size: .84rem; }
+.rules-panel { margin-top: 19px; }
+.rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.rule-field { display: grid; gap: 7px; color: var(--muted); font-size: .91rem; }
+.rule-field select { padding: .72rem .9rem; border: 1px solid var(--border); border-radius: .65rem; background: #1b172b; color: var(--ink); font: inherit; }
+.ban-lists { display: grid; gap: 14px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.ban-lists h3 { font-size: .96rem; margin: 0 0 8px; color: var(--pink); }
+.ban-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.ban-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: .65rem; background: #1b172b; }
+.ban-list button { padding: .38rem .7rem; font-size: .84rem; }
+.yt-fallback-box { padding: 12px; border: 1px dashed var(--border); border-radius: .65rem; background: #181426; }
+.yt-fallback-audio { width: 100%; margin-top: 8px; }
+.admin-preview-audio { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.preview-toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .88rem; cursor: pointer; }
+.preview-toggle input { accent-color: var(--cyan); }

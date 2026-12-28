@@ -1,0 +1,5 @@
+/music/*
+!/music/.gitkeep
+/.stream-data/
+/node_modules/
+/dist/
