@@ -39,6 +39,7 @@ const playbackMode = ref('ytdlp');
 const cookiesBrowser = ref('');
 const ytDlpAvailable = ref(false);
 const previewAdminAudio = ref(false);
+const previewAdminYouTube = ref(false);
 const previewAudioEl = ref(null);
 
 const bannedTracks = computed(() => queue.value?.bannedTracks ?? []);
@@ -167,13 +168,14 @@ onMounted(async () => {
     </div>
     <template v-if="queue">
       <YouTubePlayer
+        v-if="previewAdminYouTube && (cloudMode || queue.playbackMode === 'iframe')"
         :key="queue.current?.id ?? 'empty'"
         :item="queue.current"
         :obs-key="obsKey"
         :paused="queue.paused"
         :volume="volume"
         :max-duration-seconds="queue.maxDurationSeconds"
-        :enabled="cloudMode || queue.playbackMode === 'iframe'"
+        :enabled="true"
         :allow-fallback-ytdlp="!cloudMode"
         @ended="autoAdvance($event)"
         @playback-failed="autoAdvance($event, 'ข้ามรายการอัตโนมัติ: ตัวเล่น YouTube หยุดทำงาน (รหัส 5)')"
@@ -218,6 +220,12 @@ onMounted(async () => {
               {{ queue.accepting ? 'ปิดรับคำขอ' : 'เปิดรับคำขอ' }}
             </button>
             <button v-if="!cloudMode" id="scan" type="button" :disabled="busy || !connected" @click="act('scan')">สแกนคลังเพลง</button>
+          </div>
+          <div v-if="cloudMode || queue.playbackMode === 'iframe'" class="admin-preview-audio">
+            <label class="preview-toggle">
+              <input v-model="previewAdminYouTube" type="checkbox">
+              เปิดเล่น YouTube ในหน้า Admin ด้วย (ปิดไว้เมื่อใช้เสียงจาก Browser Source /obs เพื่อกันเสียงซ้อน)
+            </label>
           </div>
           <div v-if="(cloudMode && queue.current?.track?.source !== 'youtube') || queue.playbackMode === 'ytdlp'" class="admin-preview-audio">
             <label class="preview-toggle">

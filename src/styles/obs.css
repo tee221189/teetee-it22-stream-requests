@@ -1,2 +1,12 @@
 body.obs-page { background: transparent; min-height: auto; }
 #overlay { padding: 8px; }
+.obs-yt-hidden {
+  position: fixed;
+  width: 200px;
+  height: 112px;
+  left: -9999px;
+  top: -9999px;
+  opacity: 0.01;
+  pointer-events: none;
+  overflow: hidden;
+}

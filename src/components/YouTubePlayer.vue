@@ -9,9 +9,10 @@ const props = defineProps({
   maxDurationSeconds: { type: Number, default: 300 },
   enabled: { type: Boolean, default: true },
   allowFallbackYtdlp: { type: Boolean, default: true },
+  headless: Boolean,
 });
 
-const emit = defineEmits(['ended', 'tooLong', 'embedBlocked', 'playerError', 'playbackFailed']);
+const emit = defineEmits(['ended', 'tooLong', 'embedBlocked', 'playerError', 'playbackFailed', 'statusChange']);
 
 const hostEl = ref(null);
 const fallbackAudioEl = ref(null);
@@ -69,6 +70,7 @@ function scheduleAutoplayCheck() {
     const state = player.getPlayerState?.();
     if (state !== window.YT?.PlayerState?.PLAYING && state !== window.YT?.PlayerState?.BUFFERING) {
       needsInteraction.value = true;
+      emit('statusChange', { state: 'blocked', message: 'กดเล่นเพื่อเปิดเสียง' });
     }
   }, 1800);
 }
@@ -143,6 +145,7 @@ function syncPlayerState() {
             clearAutoplayTimer();
             needsInteraction.value = false;
             playerErrorText.value = '';
+            emit('statusChange', { state: 'playing', message: '' });
             event.target.setVolume(props.volume);
             const duration = event.target.getDuration?.() ?? 0;
             if (!checkedDuration && duration > 0) {
@@ -152,6 +155,8 @@ function syncPlayerState() {
                 emit('tooLong', { id: activeYouTubeItem.value.id, duration: Math.round(duration) });
               }
             }
+          } else if (event.data === YTState.BUFFERING) {
+            emit('statusChange', { state: 'loading', message: '' });
           } else if (event.data === YTState.ENDED) {
             clearAutoplayTimer();
             emit('ended', activeYouTubeItem.value.id);
@@ -171,6 +176,7 @@ function syncPlayerState() {
           if (code === 101 || code === 150 || code === 153) {
             if (!props.allowFallbackYtdlp) {
               playerErrorText.value = 'เจ้าของคลิปไม่อนุญาตให้เล่นแบบฝัง (Embed) กดข้ามเพลงเพื่อเล่นเพลงถัดไปได้ทันที';
+              emit('statusChange', { state: 'error', message: 'คลิปนี้ปิดการฝัง (Embed)' });
               emit('playerError', { id: activeYouTubeItem.value.id, message: playerErrorText.value });
               return;
             }
@@ -180,6 +186,7 @@ function syncPlayerState() {
           }
           const message = 'เล่นคลิป YouTube นี้ไม่ได้ (รหัส ' + code + ')';
           playerErrorText.value = message;
+          emit('statusChange', { state: 'error', message });
           emit('playerError', { id: activeYouTubeItem.value.id, message });
         },
       },
@@ -226,7 +233,10 @@ function forceStartPlayback() {
   player.unMute?.();
   player.setVolume?.(props.volume);
   player.playVideo?.();
+  emit('statusChange', { state: 'loading', message: '' });
 }
+
+defineExpose({ forceStartPlayback });
 
 watch(
   [activeYouTubeItem, () => props.paused, () => props.volume, apiReady, fallbackAudioSrc],
@@ -256,7 +266,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-if="enabled" class="panel yt-player-panel" aria-labelledby="yt-player-title">
+  <div v-if="headless && enabled && activeYouTubeItem" class="obs-yt-hidden" aria-hidden="true">
+    <div id="obs-youtube-iframe-host" ref="hostEl"></div>
+  </div>
+  <section v-else-if="!headless && enabled" class="panel yt-player-panel" aria-labelledby="yt-player-title">
     <div class="yt-player-header">
       <h2 id="yt-player-title">ตัวเล่น YouTube (Dashboard)</h2>
       <span v-if="activeYouTubeItem" class="muted">{{ activeYouTubeItem.track.title }}</span>
@@ -282,7 +295,7 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="playerErrorText && !useFallbackAudio" class="feedback" role="status">{{ playerErrorText }}</p>
     <p class="muted" style="margin-top: 10px; font-size: .85rem;">
-      วิธีเอาเสียงเข้า OBS: เปิดหน้า Admin นี้ทิ้งไว้บนเบราว์เซอร์ แล้วเพิ่ม <strong>Application Audio Capture</strong> จับเสียงจากเบราว์เซอร์ (หรือเพิ่มเป็น Browser Source แล้วติ๊ก <strong>Control audio via OBS</strong>)
+      เสียงเพลง YouTube จะเล่นออกจากลิงก์ <strong>Browser Source (/obs)</strong> ในส่วนตั้งค่าวิดเจ็ต OBS โดยตรง — ใน OBS ให้ติ๊ก <strong>Control audio via OBS</strong> เพื่อให้เสียงเข้า Audio Mixer ทันที
     </p>
   </section>
 </template>

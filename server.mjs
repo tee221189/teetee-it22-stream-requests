@@ -566,9 +566,9 @@ async function handle(request, response, viewerOnly = false) {
   try {
     const url = new URL(request.url, 'http://localhost');
     const path = url.pathname;
-    const isAdminPage = !viewerOnly && path === '/admin';
-    response.setHeader('Referrer-Policy', isAdminPage ? 'strict-origin-when-cross-origin' : 'no-referrer');
-    response.setHeader('Content-Security-Policy', isAdminPage ? adminCsp : defaultCsp);
+    const isYouTubePage = !viewerOnly && (path === '/admin' || path === '/obs');
+    response.setHeader('Referrer-Policy', isYouTubePage ? 'strict-origin-when-cross-origin' : 'no-referrer');
+    response.setHeader('Content-Security-Policy', isYouTubePage ? adminCsp : defaultCsp);
     const assetType = /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|png)$/.test(path) && assetTypes.get(extname(path));
     if (viewerOnly && !assetType && !viewerPaths.has(path)) fail(404, 'ไม่พบหน้านี้');
     if (['GET', 'HEAD'].includes(request.method) && (pages.has(path) || assetType)) {
