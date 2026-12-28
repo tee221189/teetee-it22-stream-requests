@@ -12,7 +12,7 @@ export function usePlayback(player, queue, connected, update) {
   const status = computed(() => {
     const current = queue.value?.current;
     if (queue.value?.paused) return 'พักเพลง';
-    if (current?.track?.source === 'youtube' && queue.value?.playbackMode === 'iframe') {
+    if (current?.track?.source === 'youtube' && queue.value?.playbackMode !== 'ytdlp') {
       return connected.value ? 'กำลังเล่น' : 'กำลังเชื่อมต่อคิว';
     }
     if (current?.audioStatus === 'error') return current.audioError || 'เตรียมเสียงไม่สำเร็จ';
@@ -68,7 +68,7 @@ export function usePlayback(player, queue, connected, update) {
   watch([player, queue], ([audio, snapshot]) => {
     if (!audio || !snapshot || !accessKey) return;
     const current = snapshot.current;
-    const handledByIframe = current?.track?.source === 'youtube' && snapshot.playbackMode === 'iframe';
+    const handledByIframe = current?.track?.source === 'youtube' && snapshot.playbackMode !== 'ytdlp';
     const id = current && !handledByIframe && current.audioStatus === 'ready' ? current.id : null;
     if (id !== loadedId.value) {
       playing.value = false;

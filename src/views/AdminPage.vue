@@ -84,7 +84,7 @@ async function loadAdminSettings() {
   const ytText = result.ytDlp?.available
     ? `yt-dlp (${result.ytDlp.version}) พร้อมใช้งาน`
     : (result.ytDlp?.error || 'ไม่พบ yt-dlp');
-  access.value = `คลังเพลง ${result.tracks} เพลง · ${cloudMode ? 'คิวบนคลาวด์' : ytText}`;
+  access.value = `คลังเพลง ${result.tracks} เพลง · ${cloudMode ? 'YouTube IFrame + คิวบนคลาวด์' : ytText}`;
   obsKey.value = result.obsKey;
 }
 
@@ -116,6 +116,10 @@ async function saveVolume() {
 }
 
 async function saveRules() {
+  if (cloudMode) {
+    await act('rules', { maxDurationSeconds: Number(maxDurationSeconds.value) });
+    return;
+  }
   await act('rules', {
     maxDurationSeconds: Number(maxDurationSeconds.value),
     playbackMode: playbackMode.value,
@@ -169,7 +173,8 @@ onMounted(async () => {
         :paused="queue.paused"
         :volume="volume"
         :max-duration-seconds="queue.maxDurationSeconds"
-        :enabled="queue.playbackMode === 'iframe'"
+        :enabled="cloudMode || queue.playbackMode === 'iframe'"
+        :allow-fallback-ytdlp="!cloudMode"
         @ended="autoAdvance($event)"
         @playback-failed="autoAdvance($event, 'ข้ามรายการอัตโนมัติ: ตัวเล่น YouTube หยุดทำงาน (รหัส 5)')"
         @too-long="autoAdvance($event.id, 'ข้ามเพลงอัตโนมัติ: คลิปยาวเกิน ' + Math.floor(queue.maxDurationSeconds / 60) + ' นาที')"
@@ -214,7 +219,7 @@ onMounted(async () => {
             </button>
             <button v-if="!cloudMode" id="scan" type="button" :disabled="busy || !connected" @click="act('scan')">สแกนคลังเพลง</button>
           </div>
-          <div v-if="cloudMode || queue.playbackMode === 'ytdlp'" class="admin-preview-audio">
+          <div v-if="(cloudMode && queue.current?.track?.source !== 'youtube') || queue.playbackMode === 'ytdlp'" class="admin-preview-audio">
             <label class="preview-toggle">
               <input v-model="previewAdminAudio" type="checkbox">
               ฟังเสียงตัวอย่างในหน้า Admin ด้วย (ปิดไว้เมื่อเปิด OBS เพื่อกันเสียงซ้อน)
@@ -224,14 +229,14 @@ onMounted(async () => {
           </div>
           <p id="feedback" class="feedback" role="status">{{ connected ? feedback : 'กำลังเชื่อมต่อใหม่' }}</p>
         </section>
-        <QueuePanel :items="queue.pending" editable :bannable="!cloudMode" :busy="busy || !connected"
+        <QueuePanel :items="queue.pending" editable bannable :busy="busy || !connected"
           @remove="act('remove', { id: $event })"
           @ban-track="act('banTrack', { id: $event.id })"
           @ban-requester="act('banRequester', { name: $event })" />
       </div>
 
       <section v-if="cloudMode" class="panel rules-panel" aria-labelledby="cloud-library-title">
-        <h2 id="cloud-library-title">เพิ่มเพลงเข้าคลัง</h2>
+        <h2 id="cloud-library-title">เพิ่มเพลงเข้าคลัง (ลิงก์ไฟล์เสียง HTTPS โดยตรง)</h2>
         <form @submit.prevent="addCloudTrack">
           <div class="rules-grid">
             <label class="rule-field">ชื่อเพลง<input v-model.trim="newCloudTrack.title" required maxlength="160"></label>
@@ -242,8 +247,8 @@ onMounted(async () => {
           <button type="submit" :disabled="busy || !connected">เพิ่มเพลง</button>
         </form>
       </section>
-      <section v-else class="panel rules-panel" aria-labelledby="rules-title">
-        <h2 id="rules-title">กติกาการขอเพลงและโหมดเล่น YouTube</h2>
+      <section class="panel rules-panel" aria-labelledby="rules-title">
+        <h2 id="rules-title">{{ cloudMode ? 'กติกาการขอเพลง' : 'กติกาการขอเพลงและโหมดเล่น YouTube' }}</h2>
         <div class="rules-grid">
           <label class="rule-field">
             <span>ความยาวเพลงสูงสุด (Max Video Length)</span>
@@ -253,7 +258,7 @@ onMounted(async () => {
               </option>
             </select>
           </label>
-          <label class="rule-field">
+          <label v-if="!cloudMode" class="rule-field">
             <span>ตัวเล่นเพลง YouTube</span>
             <select id="playback-mode" v-model="playbackMode" :disabled="busy || !connected" @change="saveRules">
               <option value="ytdlp" :disabled="!ytDlpAvailable">
@@ -262,7 +267,7 @@ onMounted(async () => {
               <option value="iframe">ฝังตัวเล่น YouTube บนหน้า Admin (สลับไป yt-dlp อัตโนมัติถ้าคลิปห้ามฝัง)</option>
             </select>
           </label>
-          <label class="rule-field">
+          <label v-if="!cloudMode" class="rule-field">
             <span>Cookies เบราว์เซอร์สำหรับ yt-dlp (กรณี YouTube ถามยืนยันตัวตน)</span>
             <select id="cookies-browser" v-model="cookiesBrowser" :disabled="busy || !connected" @change="saveRules">
               <option v-for="browser in cookieBrowsers" :key="browser.value" :value="browser.value">

@@ -8,6 +8,7 @@ const props = defineProps({
   volume: { type: Number, default: 65 },
   maxDurationSeconds: { type: Number, default: 300 },
   enabled: { type: Boolean, default: true },
+  allowFallbackYtdlp: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(['ended', 'tooLong', 'embedBlocked', 'playerError', 'playbackFailed']);
@@ -168,6 +169,11 @@ function syncPlayerState() {
             return;
           }
           if (code === 101 || code === 150 || code === 153) {
+            if (!props.allowFallbackYtdlp) {
+              playerErrorText.value = 'เจ้าของคลิปไม่อนุญาตให้เล่นแบบฝัง (Embed) กดข้ามเพลงเพื่อเล่นเพลงถัดไปได้ทันที';
+              emit('playerError', { id: activeYouTubeItem.value.id, message: playerErrorText.value });
+              return;
+            }
             playerErrorText.value = 'คลิปนี้ปิดการฝัง — กำลังสลับไปเล่นเสียงด้วย yt-dlp แทน...';
             emit('embedBlocked', activeYouTubeItem.value.id);
             return;
@@ -275,5 +281,8 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <p v-if="playerErrorText && !useFallbackAudio" class="feedback" role="status">{{ playerErrorText }}</p>
+    <p class="muted" style="margin-top: 10px; font-size: .85rem;">
+      วิธีเอาเสียงเข้า OBS: เปิดหน้า Admin นี้ทิ้งไว้บนเบราว์เซอร์ แล้วเพิ่ม <strong>Application Audio Capture</strong> จับเสียงจากเบราว์เซอร์ (หรือเพิ่มเป็น Browser Source แล้วติ๊ก <strong>Control audio via OBS</strong>)
+    </p>
   </section>
 </template>

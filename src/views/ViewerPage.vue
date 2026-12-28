@@ -13,9 +13,8 @@ import ViewerPlaybackControls from '../components/ViewerPlaybackControls.vue';
 import '../styles/viewer.css';
 
 const { queue, connected, adminAvailable, start: startQueue, update } = useQueue();
-const hostedViewer = import.meta.env.MODE === 'vercel';
 const tracks = ref([]);
-const sourceTab = ref(hostedViewer ? 'local' : 'youtube');
+const sourceTab = ref('youtube');
 const selectedTrack = ref(null);
 const loading = ref(true);
 const unavailable = ref(false);
@@ -116,14 +115,13 @@ onMounted(() => {
     <img class="banner" src="/assets/banner.png" alt="TEETEE IT22 กับแมวส้มหูฟังในห้องสตรีม" width="1865" height="544">
     <div class="page-heading">
       <h1>ขอเพลงระหว่างสตรีม<span aria-hidden="true"> ♪</span></h1>
-      <p v-if="hostedViewer">เลือกเพลงจากคลัง แล้วส่งเข้าคิวให้เปิดในไลฟ์</p>
-      <p v-else>ค้นหาเพลงจาก YouTube หรือเลือกจากคลัง แล้วส่งเข้าคิวให้เปิดในไลฟ์</p>
+      <p>ค้นหาเพลงจาก YouTube หรือเลือกจากคลัง แล้วส่งเข้าคิวให้เปิดในไลฟ์</p>
     </div>
     <div class="columns">
       <section class="panel" aria-labelledby="library-title">
         <div class="library-header">
           <h2 id="library-title">เลือกเพลง</h2>
-          <div v-if="!hostedViewer" class="source-tabs" role="tablist" aria-label="แหล่งเพลง">
+          <div class="source-tabs" role="tablist" aria-label="แหล่งเพลง">
             <button type="button" role="tab" class="source-tab" :aria-selected="sourceTab === 'youtube'"
               @click="sourceTab = 'youtube'">
               YouTube

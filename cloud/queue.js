@@ -3,7 +3,28 @@ import { BlobPreconditionFailedError, get, put } from '@vercel/blob';
 
 const path = 'teetee/cloud-queue.json';
 const responseHeaders = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
-const defaults = () => ({ accepting: true, paused: false, volume: 65, maxDurationSeconds: 300, playbackMode: 'cloud', current: null, pending: [], tracks: [] });
+const VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/;
+const YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+]);
+const SEARCH_RESULT_LIMIT = 8;
+
+const defaults = () => ({
+  accepting: true,
+  paused: false,
+  volume: 65,
+  maxDurationSeconds: 300,
+  playbackMode: 'iframe',
+  bannedTracks: [],
+  bannedRequesters: [],
+  current: null,
+  pending: [],
+  tracks: [],
+});
 const { tracks: _tracks, ...emptyState } = defaults();
 
 function reply(value, status = 200) {
@@ -12,6 +33,147 @@ function reply(value, status = 200) {
 
 function problem(status, message) {
   throw Object.assign(new Error(message), { status });
+}
+
+function sanitizeText(value, maxLength) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f\u007f]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, maxLength);
+}
+
+function isValidVideoId(videoId) {
+  return typeof videoId === 'string' && VIDEO_ID_PATTERN.test(videoId);
+}
+
+function parseYouTubeUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return null;
+  let url;
+  try { url = new URL(trimmed); } catch { return null; }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const host = url.hostname.toLowerCase();
+  if (!YOUTUBE_HOSTS.has(host)) return null;
+
+  let videoId = '';
+  if (host === 'youtu.be') {
+    videoId = url.pathname.split('/').filter(Boolean)[0] ?? '';
+  } else if (url.pathname === '/watch') {
+    videoId = url.searchParams.get('v') ?? '';
+  } else {
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length >= 2 && ['shorts', 'live', 'embed', 'v'].includes(parts[0])) {
+      videoId = parts[1];
+    }
+  }
+  if (!isValidVideoId(videoId)) return null;
+  return { videoId, canonicalUrl: `https://www.youtube.com/watch?v=${videoId}` };
+}
+
+function parseDurationText(text) {
+  if (typeof text !== 'string') return null;
+  const parts = text.trim().split(':').map(part => Number(part));
+  if (!parts.length || parts.some(n => !Number.isInteger(n) || n < 0)) return null;
+  return parts.reduce((total, n) => total * 60 + n, 0);
+}
+
+async function fetchYouTubeOEmbed(canonicalUrl, videoId) {
+  const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
+  const response = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) return null;
+  const data = await response.json();
+  const title = sanitizeText(data?.title, 200);
+  if (!title) return null;
+  return {
+    id: `yt:${videoId}`,
+    source: 'youtube',
+    videoId,
+    url: canonicalUrl,
+    title,
+    artist: sanitizeText(data?.author_name || '', 120),
+    duration: null,
+  };
+}
+
+async function searchYouTubeCloud(rawQuery, maxDurationSeconds = 300) {
+  const query = sanitizeText(rawQuery, 200);
+  if (!query) problem(400, 'กรุณาใส่ชื่อเพลง ศิลปิน หรือลิงก์ YouTube');
+
+  const parsedUrl = parseYouTubeUrl(query);
+  if (parsedUrl) {
+    const item = await fetchYouTubeOEmbed(parsedUrl.canonicalUrl, parsedUrl.videoId);
+    if (!item) problem(404, 'ไม่พบข้อมูลวิดีโอจากลิงก์นี้');
+    return [item];
+  }
+
+  const searchUrl = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
+  const response = await fetch(searchUrl, {
+    headers: {
+      'Accept-Language': 'th,en;q=0.9',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) problem(502, 'ค้นหา YouTube ไม่สำเร็จ กรุณาลองวางลิงก์โดยตรงแทน');
+  const html = await response.text();
+  const match = html.match(/var ytInitialData = (\{.+?\});<\/script>/s);
+  if (!match) problem(502, 'อ่านผลค้นหาจาก YouTube ไม่ได้ กรุณาลองวางลิงก์โดยตรงแทน');
+
+  let data;
+  try { data = JSON.parse(match[1]); } catch {
+    problem(502, 'อ่านผลค้นหาจาก YouTube ไม่ได้ กรุณาลองวางลิงก์โดยตรงแทน');
+  }
+
+  const sections = data.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+  const results = [];
+  for (const section of sections) {
+    const contents = section.itemSectionRenderer?.contents || [];
+    for (const entry of contents) {
+      const video = entry.videoRenderer;
+      if (!video || !isValidVideoId(video.videoId)) continue;
+      const isLive = Boolean(
+        video.badges?.some(badge => badge.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW'),
+      );
+      if (isLive) continue;
+      const duration = parseDurationText(video.lengthText?.simpleText);
+      if (duration && duration > maxDurationSeconds) continue;
+      const title = sanitizeText(video.title?.runs?.map(r => r.text).join('') || '', 200);
+      if (!title) continue;
+      results.push({
+        id: `yt:${video.videoId}`,
+        source: 'youtube',
+        videoId: video.videoId,
+        url: `https://www.youtube.com/watch?v=${video.videoId}`,
+        title,
+        artist: sanitizeText(video.ownerText?.runs?.map(r => r.text).join('') || '', 120),
+        duration,
+      });
+      if (results.length >= SEARCH_RESULT_LIMIT) return results;
+    }
+  }
+  return results;
+}
+
+function normalizeYouTubeTrack(rawTrack, maxDurationSeconds = 300) {
+  if (!rawTrack || typeof rawTrack !== 'object' || Array.isArray(rawTrack)) return null;
+  const videoId = isValidVideoId(rawTrack.videoId)
+    ? rawTrack.videoId
+    : parseYouTubeUrl(rawTrack.url)?.videoId;
+  if (!videoId) return null;
+  const title = sanitizeText(rawTrack.title, 200);
+  if (!title) return null;
+  const duration = Number.isFinite(rawTrack.duration) && rawTrack.duration > 0
+    ? Math.round(rawTrack.duration)
+    : null;
+  if (duration && duration > maxDurationSeconds) return null;
+  return {
+    id: `yt:${videoId}`,
+    source: 'youtube',
+    videoId,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    title,
+    artist: sanitizeText(rawTrack.artist || '', 120),
+    duration,
+  };
 }
 
 function authorized(credential, role) {
@@ -23,22 +185,50 @@ function authorized(credential, role) {
 }
 
 function trackInfo({ id, title, artist }) {
-  return { id, title, artist };
+  return { id, source: 'local', title, artist };
 }
 
-function stateView(state) {
-  const { tracks, ...queue } = state;
-  return { ...emptyState, ...queue, adminAvailable: true };
+function normalizeQueue(raw) {
+  const base = defaults();
+  return {
+    ...base,
+    ...raw,
+    playbackMode: 'iframe',
+    maxDurationSeconds: Number.isInteger(raw?.maxDurationSeconds)
+      && raw.maxDurationSeconds >= 60 && raw.maxDurationSeconds <= 1800
+      ? raw.maxDurationSeconds : 300,
+    bannedTracks: Array.isArray(raw?.bannedTracks)
+      ? raw.bannedTracks.filter(entry => entry && isValidVideoId(entry.videoId))
+      : [],
+    bannedRequesters: Array.isArray(raw?.bannedRequesters)
+      ? [...new Set(raw.bannedRequesters.filter(name => typeof name === 'string' && name.trim()).map(n => n.trim().toLocaleLowerCase('th')))]
+      : [],
+    pending: Array.isArray(raw?.pending) ? raw.pending : [],
+    tracks: Array.isArray(raw?.tracks) ? raw.tracks : [],
+  };
+}
+
+function stateView(state, includeAdmin = false) {
+  const { tracks: _t, bannedTracks, bannedRequesters, ...queue } = normalizeQueue(state);
+  if (includeAdmin) {
+    return { ...emptyState, ...queue, bannedTracks, bannedRequesters, adminAvailable: true };
+  }
+  return {
+    ...emptyState,
+    ...queue,
+    bannedVideoIds: bannedTracks.map(entry => entry.videoId),
+    adminAvailable: true,
+  };
 }
 
 async function readQueue() {
   const result = await get(path, { access: 'private', useCache: false });
   if (!result) return { value: defaults(), etag: null };
   if (result.statusCode !== 200 || !result.blob.etag) throw new Error('Missing queue version');
-  return { value: await new Response(result.stream).json(), etag: result.blob.etag };
+  return { value: normalizeQueue(await new Response(result.stream).json()), etag: result.blob.etag };
 }
 
-async function writeQueue(change) {
+async function writeQueue(change, includeAdmin = false) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const { value, etag } = await readQueue();
     change(value);
@@ -47,7 +237,7 @@ async function writeQueue(change) {
         access: 'private', contentType: 'application/json', addRandomSuffix: false,
         allowOverwrite: Boolean(etag), ...(etag ? { ifMatch: etag } : {}),
       });
-      return stateView(value);
+      return stateView(value, includeAdmin);
     } catch (error) {
       if (error instanceof BlobPreconditionFailedError || (!etag && (await readQueue()).etag)) continue;
       throw error;
@@ -67,14 +257,47 @@ async function readBody(request) {
   problem(400, 'ข้อมูลคำขอไม่ถูกต้อง');
 }
 
-function enqueue(state, { id, name }) {
+function reconcileBans(state) {
+  const bannedIds = new Set(state.bannedTracks.map(entry => entry.videoId));
+  const bannedNames = new Set(state.bannedRequesters);
+  const isBanned = item => !item || (
+    (item.track?.source === 'youtube' && bannedIds.has(item.track.videoId))
+    || bannedNames.has((item.name || '').trim().toLocaleLowerCase('th'))
+  );
+  state.pending = state.pending.filter(item => !isBanned(item));
+  if (state.current && isBanned(state.current)) {
+    state.current = state.pending.shift() ?? null;
+  }
+}
+
+function enqueue(state, { id, youtube, name }) {
   if (!state.accepting) problem(409, 'ตอนนี้ปิดรับคำขอเพลง');
-  const track = state.tracks.find(item => item.id === id);
   const requester = typeof name === 'string' ? name.trim() : '';
-  if (!track || !requester || [...requester].length > 32) problem(400, 'กรุณาเลือกเพลงและใส่ชื่อผู้ขอ');
+  if (!requester || [...requester].length > 32 || /[\u0000-\u001f\u007f]/u.test(requester)) {
+    problem(400, 'กรุณาเลือกเพลงและใส่ชื่อผู้ขอ 1–32 ตัวอักษร');
+  }
+  if (state.bannedRequesters.includes(requester.toLocaleLowerCase('th'))) {
+    problem(403, 'ชื่อผู้ขอนี้ถูกระงับสิทธิ์การขอเพลง');
+  }
+
+  let track = null;
+  if (youtube) {
+    track = normalizeYouTubeTrack(youtube, state.maxDurationSeconds);
+    if (!track) {
+      problem(400, `ข้อมูลเพลง YouTube ไม่ถูกต้อง หรือยาวเกินกำหนด (${Math.floor(state.maxDurationSeconds / 60)} นาที)`);
+    }
+    if (state.bannedTracks.some(entry => entry.videoId === track.videoId)) {
+      problem(403, 'เพลงนี้ถูกแบนจากการขอเพลง');
+    }
+  } else {
+    const localTrack = state.tracks.find(item => item.id === id);
+    if (!localTrack) problem(400, 'กรุณาเลือกเพลงและใส่ชื่อผู้ขอ');
+    track = trackInfo(localTrack);
+  }
+
   if (state.pending.length >= 30) problem(409, 'คิวเต็มแล้ว');
-  if ([state.current, ...state.pending].some(item => item?.track.id === id)) problem(409, 'เพลงนี้อยู่ในคิวแล้ว');
-  const item = { id: randomUUID(), track: trackInfo(track), name: requester, audioStatus: 'ready' };
+  if ([state.current, ...state.pending].some(item => item?.track.id === track.id)) problem(409, 'เพลงนี้อยู่ในคิวแล้ว');
+  const item = { id: randomUUID(), track, name: requester, audioStatus: 'ready' };
   if (!state.current) state.current = item;
   else state.pending.push(item);
 }
@@ -108,6 +331,44 @@ function adminAction(state, body) {
       if (!Number.isInteger(body.value) || body.value < 0 || body.value > 100) problem(400, 'ระดับเสียงต้องอยู่ระหว่าง 0 ถึง 100');
       state.volume = body.value;
       break;
+    case 'rules':
+      if (body.maxDurationSeconds !== undefined) {
+        if (!Number.isInteger(body.maxDurationSeconds) || body.maxDurationSeconds < 60 || body.maxDurationSeconds > 1800) {
+          problem(400, 'ความยาวเพลงสูงสุดต้องอยู่ระหว่าง 1 ถึง 30 นาที');
+        }
+        state.maxDurationSeconds = body.maxDurationSeconds;
+      }
+      break;
+    case 'banTrack': {
+      const targetItem = [state.current, ...state.pending].find(item => item && (item.id === body.id || item.track?.videoId === body.videoId));
+      const videoId = targetItem?.track?.videoId || body.videoId;
+      if (!isValidVideoId(videoId)) problem(400, 'ไม่พบรหัสวิดีโอที่จะแบน');
+      if (!state.bannedTracks.some(entry => entry.videoId === videoId)) {
+        state.bannedTracks.push({
+          videoId,
+          title: sanitizeText(targetItem?.track?.title || body.title || videoId, 200),
+          artist: sanitizeText(targetItem?.track?.artist || body.artist || '', 120),
+        });
+      }
+      reconcileBans(state);
+      break;
+    }
+    case 'unbanTrack':
+      if (!isValidVideoId(body.videoId)) problem(400, 'รหัสวิดีโอไม่ถูกต้อง');
+      state.bannedTracks = state.bannedTracks.filter(entry => entry.videoId !== body.videoId);
+      break;
+    case 'banRequester': {
+      const name = typeof body.name === 'string' ? body.name.trim().toLocaleLowerCase('th') : '';
+      if (!name) problem(400, 'กรุณาระบุชื่อผู้ขอที่จะแบน');
+      if (!state.bannedRequesters.includes(name)) state.bannedRequesters.push(name);
+      reconcileBans(state);
+      break;
+    }
+    case 'unbanRequester': {
+      const name = typeof body.name === 'string' ? body.name.trim().toLocaleLowerCase('th') : '';
+      state.bannedRequesters = state.bannedRequesters.filter(entry => entry !== name);
+      break;
+    }
     case 'addTrack': addTrack(state, body); break;
     default: problem(400, 'ไม่พบคำสั่ง');
   }
@@ -117,30 +378,43 @@ export async function cloudApi(request) {
   const url = new URL(request.url);
   const endpoint = url.searchParams.get('endpoint');
   const bearer = request.headers.get('authorization')?.replace(/^Bearer /, '');
+  const isAdmin = authorized(bearer, 'CLOUD_ADMIN_KEY');
   try {
     switch (endpoint) {
       case 'library':
         if (request.method === 'GET') return reply((await readQueue()).value.tracks.map(trackInfo));
         break;
       case 'state':
-        if (request.method === 'GET') return reply(stateView((await readQueue()).value));
+        if (request.method === 'GET') return reply(stateView((await readQueue()).value, isAdmin));
+        break;
+      case 'youtube-search':
+        if (request.method === 'GET') {
+          const query = (url.searchParams.get('q') || '').trim();
+          const { value } = await readQueue();
+          const bannedIds = new Set(value.bannedTracks.map(entry => entry.videoId));
+          const parsedUrl = parseYouTubeUrl(query);
+          if (parsedUrl && bannedIds.has(parsedUrl.videoId)) problem(403, 'เพลงนี้ถูกแบนจากการขอเพลง');
+          const results = await searchYouTubeCloud(query, value.maxDurationSeconds);
+          return reply(results.map(item => ({ ...item, banned: bannedIds.has(item.videoId) })));
+        }
         break;
       case 'request':
         if (request.method === 'POST') {
           const body = await readBody(request);
-          return reply(await writeQueue(state => enqueue(state, body)), 201);
+          return reply(await writeQueue(state => enqueue(state, body), isAdmin), 201);
         }
         break;
       case 'admin':
-        if (!authorized(bearer, 'CLOUD_ADMIN_KEY')) return reply({ error: 'กุญแจผู้ดูแลไม่ถูกต้อง' }, 401);
+        if (!isAdmin) return reply({ error: 'กุญแจผู้ดูแลไม่ถูกต้อง' }, 401);
         if (request.method === 'GET') {
           const obsKey = process.env.CLOUD_OBS_KEY?.trim();
           if (!obsKey || obsKey.length < 24) problem(503, 'ยังไม่ได้ตั้งค่ากุญแจ OBS');
-          return reply({ obsKey, tracks: (await readQueue()).value.tracks.length });
+          const { value } = await readQueue();
+          return reply({ obsKey, tracks: value.tracks.length, mode: 'cloud' });
         }
         if (request.method === 'POST') {
           const body = await readBody(request);
-          return reply(await writeQueue(state => adminAction(state, body)));
+          return reply(await writeQueue(state => adminAction(state, body), true));
         }
         break;
       case 'ended':
