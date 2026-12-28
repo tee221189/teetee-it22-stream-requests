@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../locale.js';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = defineProps({
@@ -49,7 +50,7 @@ function loadYouTubeIframeApi() {
     const script = document.createElement('script');
     script.src = 'https://www.youtube.com/iframe_api';
     script.async = true;
-    script.onerror = () => reject(new Error('โหลด YouTube IFrame API ไม่สำเร็จ'));
+    script.onerror = () => reject(new Error(t('โหลด YouTube IFrame API ไม่สำเร็จ')));
     document.head.appendChild(script);
   });
   return window.__teeteeYtApiPromise;
@@ -159,6 +160,7 @@ function syncPlayerState() {
             emit('statusChange', { state: 'loading', message: '' });
           } else if (event.data === YTState.ENDED) {
             clearAutoplayTimer();
+            reportedPlaybackFailure = true;
             emit('ended', activeYouTubeItem.value.id);
           }
         },
@@ -184,7 +186,7 @@ function syncPlayerState() {
             emit('embedBlocked', activeYouTubeItem.value.id);
             return;
           }
-          const message = 'เล่นคลิป YouTube นี้ไม่ได้ (รหัส ' + code + ')';
+          const message = t('เล่นคลิป YouTube นี้ไม่ได้ (รหัส {code})', { code });
           playerErrorText.value = message;
           emit('statusChange', { state: 'error', message });
           emit('playerError', { id: activeYouTubeItem.value.id, message });
@@ -236,7 +238,12 @@ function forceStartPlayback() {
   emit('statusChange', { state: 'loading', message: '' });
 }
 
-defineExpose({ forceStartPlayback });
+function readProgress() {
+  if (useFallbackAudio.value) return fallbackAudioEl.value;
+  return { currentTime: player?.getCurrentTime?.(), duration: player?.getDuration?.() };
+}
+
+defineExpose({ forceStartPlayback, readProgress });
 
 watch(
   [activeYouTubeItem, () => props.paused, () => props.volume, apiReady, fallbackAudioSrc],
@@ -271,7 +278,7 @@ onBeforeUnmount(() => {
   </div>
   <section v-else-if="!headless && enabled" class="panel yt-player-panel" aria-labelledby="yt-player-title">
     <div class="yt-player-header">
-      <h2 id="yt-player-title">ตัวเล่น YouTube (Dashboard)</h2>
+      <h2 id="yt-player-title">{{ t('ตัวเล่น YouTube (Dashboard)') }}</h2>
       <span v-if="activeYouTubeItem" class="muted">{{ activeYouTubeItem.track.title }}</span>
     </div>
     <div v-show="activeYouTubeItem && !useFallbackAudio" class="yt-frame-wrap">
@@ -279,23 +286,23 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="useFallbackAudio" class="yt-fallback-box">
       <p v-if="activeYouTubeItem.audioStatus === 'preparing'" class="muted">
-        คลิปนี้ปิดการฝัง — กำลังดึงเสียงด้วย yt-dlp แทน...
+        {{ t('คลิปนี้ปิดการฝัง — กำลังดึงเสียงด้วย yt-dlp แทน...') }}
       </p>
       <p v-else-if="activeYouTubeItem.audioStatus === 'error'" class="feedback">
-        {{ activeYouTubeItem.audioError || 'ดึงเสียงไม่สำเร็จ' }}
+        {{ activeYouTubeItem.audioError || t('ดึงเสียงไม่สำเร็จ') }}
       </p>
       <audio v-show="fallbackAudioSrc" ref="fallbackAudioEl" controls class="yt-fallback-audio"
         @ended="activeYouTubeItem && emit('ended', activeYouTubeItem.id)"></audio>
     </div>
-    <p v-if="!activeYouTubeItem" class="muted">รอเพลงจาก YouTube ในคิว — เมื่อมีคำขอ คลิปจะขึ้นเล่นอัตโนมัติที่นี่</p>
+    <p v-if="!activeYouTubeItem" class="muted">{{ t('รอเพลงจาก YouTube ในคิว — เมื่อมีคำขอ คลิปจะขึ้นเล่นอัตโนมัติที่นี่') }}</p>
     <div v-if="activeYouTubeItem && needsInteraction" class="actions">
       <button id="yt-force-play" type="button" class="primary-btn" @click="forceStartPlayback">
-        คลิกเพื่อเริ่มเล่นเสียง YouTube
+        {{ t('คลิกเพื่อเริ่มเล่นเสียง YouTube') }}
       </button>
     </div>
-    <p v-if="playerErrorText && !useFallbackAudio" class="feedback" role="status">{{ playerErrorText }}</p>
+    <p v-if="playerErrorText && !useFallbackAudio" class="feedback" role="status">{{ t(playerErrorText) }}</p>
     <p class="muted" style="margin-top: 10px; font-size: .85rem;">
-      เสียงเพลง YouTube จะเล่นออกจากลิงก์ <strong>Browser Source (/obs)</strong> ในส่วนตั้งค่าวิดเจ็ต OBS โดยตรง — ใน OBS ให้ติ๊ก <strong>Control audio via OBS</strong> เพื่อให้เสียงเข้า Audio Mixer ทันที
+      {{ t('เสียงเพลง YouTube จะเล่นออกจากลิงก์ Browser Source (/obs) ในส่วนตั้งค่าวิดเจ็ต OBS โดยตรง — ใน OBS ให้ติ๊ก Control audio via OBS เพื่อให้เสียงเข้า Audio Mixer ทันที') }}
     </p>
   </section>
 </template>

@@ -4,8 +4,9 @@ import { join, resolve } from 'node:path';
 
 const tailSize = 64 * 1024;
 // VirtualDJ prefixes the tracklist entry with a local time and a colon.
-const entryPattern = /^\s*\d{1,2}:\d{2}(?::\d{2})?\s*:\s*(.+?)\s*$/u;
+const entryPattern = /^\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*:\s*(.+?)\s*$/u;
 const watchedFrom = Date.now();
+let cached;
 
 function historyPaths() {
   if (process.env.VIRTUALDJ_TRACKLIST) return [resolve(process.env.VIRTUALDJ_TRACKLIST)];
@@ -37,16 +38,19 @@ async function readRecentText(path) {
   }
 }
 
-function lastTrack(lines) {
+function parseHistory(lines) {
+  const history = [];
   for (const line of lines.reverse()) {
-    const entry = entryPattern.exec(line)?.[1];
-    if (!entry) continue;
+    const match = entryPattern.exec(line);
+    if (!match) continue;
+    const [, time, entry] = match;
     const separator = entry.indexOf(' - ');
     const artist = separator === -1 ? '' : entry.slice(0, separator).trim();
     const title = separator === -1 ? entry : entry.slice(separator + 3).trim();
-    if (title) return { title, artist };
+    if (title) history.push({ title: title.slice(0, 200), artist: artist.slice(0, 120), time });
+    if (history.length >= 30) break;
   }
-  return null;
+  return history;
 }
 
 export async function readVirtualDjHistory() {
@@ -56,18 +60,25 @@ export async function readVirtualDjHistory() {
     try {
       const info = await stat(path);
       if (info.isFile() && (!latest || info.mtimeMs > latest.modifiedAt)) {
-        latest = { path, modifiedAt: info.mtimeMs };
+        latest = { path, modifiedAt: info.mtimeMs, size: info.size, file: info.ino, changedAt: info.ctimeMs };
       }
     } catch (error) {
       if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') inaccessible = true;
     }
   }
-  if (!latest) return { status: inaccessible ? 'unreadable' : 'missing', track: null };
-  if (latest.modifiedAt < watchedFrom) return { status: 'waiting', track: null };
+  if (!latest) {
+    cached = undefined;
+    return { status: inaccessible ? 'unreadable' : 'missing', track: null, history: [] };
+  }
+  const version = JSON.stringify(latest);
   try {
-    const track = lastTrack(await readRecentText(latest.path));
-    return { status: track ? 'ready' : 'waiting', track };
+    if (cached?.version === version) return cached.result;
+    const history = parseHistory(await readRecentText(latest.path));
+    const track = latest.modifiedAt >= watchedFrom ? history[0] ?? null : null;
+    const result = { status: track ? 'ready' : 'waiting', track, history, updatedAt: latest.modifiedAt };
+    cached = { version, result };
+    return result;
   } catch (error) {
-    return { status: error.code === 'ENOENT' ? 'missing' : 'unreadable', track: null };
+    return { status: error.code === 'ENOENT' ? 'missing' : 'unreadable', track: null, history: [] };
   }
 }

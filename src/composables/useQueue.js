@@ -1,5 +1,5 @@
-import { ref } from 'vue';
-import { api } from '../api.js';
+import { onScopeDispose, ref } from 'vue';
+import { accessKey, api } from '../api.js';
 import { usePoll } from './usePoll.js';
 
 export function useQueue() {
@@ -7,6 +7,10 @@ export function useQueue() {
   const connected = ref(false);
   const adminAvailable = ref(false);
   let revision = 0;
+  let events;
+  let refresh;
+  let queuedRefresh = false;
+  const eventsController = new AbortController();
 
   function apply(snapshot) {
     revision++;
@@ -16,18 +20,48 @@ export function useQueue() {
   }
 
   async function update(path, options) {
-    apply(await api(path, options));
+    const snapshot = await api(path, options);
+    apply(snapshot);
+    return snapshot;
   }
 
-  const start = usePoll(async signal => {
-    const requestedRevision = revision;
-    try {
-      const snapshot = await api('state', { signal });
-      if (revision === requestedRevision) apply(snapshot);
-    } catch {
-      if (!signal.aborted && revision === requestedRevision) connected.value = false;
+  async function read(signal) {
+    if (refresh) {
+      queuedRefresh = true;
+      return refresh;
     }
-  }, 1500);
+    const requestedRevision = revision;
+    refresh = (async () => {
+      try {
+        const snapshot = await api('state', { signal, auth: Boolean(accessKey) });
+        if (!signal.aborted && revision === requestedRevision) apply(snapshot);
+      } catch {
+        if (!signal.aborted && revision === requestedRevision) connected.value = false;
+      }
+    })();
+    try {
+      await refresh;
+    } finally {
+      refresh = null;
+      if (queuedRefresh && !eventsController.signal.aborted) {
+        queuedRefresh = false;
+        void read(eventsController.signal);
+      }
+    }
+  }
+
+  const startPolling = usePoll(read, import.meta.env.MODE === 'vercel' ? 1500 : 3000);
+  function start() {
+    startPolling();
+    if (events || import.meta.env.MODE === 'vercel' || typeof EventSource === 'undefined') return;
+    events = new EventSource('/api/events');
+    events.onmessage = () => { void read(eventsController.signal); };
+  }
+
+  onScopeDispose(() => {
+    events?.close();
+    eventsController.abort();
+  });
 
   return { queue, connected, adminAvailable, start, update };
 }

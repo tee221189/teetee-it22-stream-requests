@@ -5,6 +5,8 @@ import ObsWidget from '../components/ObsWidget.vue';
 import YouTubePlayer from '../components/YouTubePlayer.vue';
 import { useQueue } from '../composables/useQueue.js';
 import { usePlayback } from '../composables/usePlayback.js';
+import { useMediaProgress } from '../composables/useMediaProgress.js';
+import { t } from '../locale.js';
 import { useVirtualDj } from '../composables/useVirtualDj.js';
 import { readOverlaySettings } from '../overlaySettings.js';
 import '../styles/obs.css';
@@ -20,11 +22,15 @@ const { status, playbackError, ended, fileError, retry } = usePlayback(player, q
 const { item: virtualDjItem, start: startVirtualDj } = useVirtualDj(() => settings.source !== 'queue');
 const queueItem = computed(() => usesQueue ? queue.value?.current : null);
 const item = computed(() => queueItem.value ?? virtualDjItem.value);
+const progress = useMediaProgress(player, ytPlayer, queueItem);
+const pendingEnd = ref('');
+let reporting = false;
 const usesYouTubeIframe = computed(() => (
   usesQueue && queueItem.value?.track?.source === 'youtube' && queue.value?.playbackMode !== 'ytdlp'
 ));
 
 const widgetStatus = computed(() => {
+  if (usesQueue && !connected.value) return 'กำลังเชื่อมต่อคิว';
   if (!queueItem.value) return 'VirtualDJ · เพลงล่าสุด';
   if (usesYouTubeIframe.value) {
     if (queue.value?.paused) return 'พักเพลง';
@@ -48,14 +54,31 @@ watch(() => queueItem.value?.id, () => {
   ytState.value = { state: 'loading', message: '' };
 });
 
-async function handleYouTubeEnded(id) {
-  if (!id || queueItem.value?.id !== id) return;
+async function reportYouTubeEnded() {
+  const id = pendingEnd.value;
+  if (reporting || !connected.value || !id) return;
+  if (queueItem.value?.id !== id) {
+    pendingEnd.value = '';
+    return;
+  }
+  reporting = true;
   try {
     await update('ended', { auth: true, body: { id } });
+    pendingEnd.value = '';
   } catch {
     connected.value = false;
+  } finally {
+    reporting = false;
   }
 }
+
+function handleYouTubeEnded(id) {
+  if (!id || queueItem.value?.id !== id) return;
+  pendingEnd.value = id;
+  void reportYouTubeEnded();
+}
+
+watch(connected, value => { if (value) void reportYouTubeEnded(); });
 
 function handleRetry() {
   if (usesYouTubeIframe.value) {
@@ -75,8 +98,9 @@ onMounted(() => {
 <template>
   <main v-show="item" id="overlay">
     <ObsWidget v-if="item" :item="item" :status="widgetStatus"
-      :layout="settings.layout" :show-requester="Boolean(queueItem) && settings.showRequester">
-      <button v-if="showRetryButton" id="retry" type="button" @click="handleRetry">เล่นเพลง</button>
+      :settings="settings" :show-requester="Boolean(queueItem) && settings.showRequester"
+      :next="usesQueue ? queue?.pending?.[0] : null" :progress="queueItem ? progress : null">
+      <button v-if="showRetryButton" id="retry" type="button" @click="handleRetry">{{ t('เล่นเพลง') }}</button>
     </ObsWidget>
   </main>
   <YouTubePlayer

@@ -15,15 +15,17 @@ export function useVirtualDj(enabled) {
   const result = ref({ status: 'connecting', track: null });
   const item = computed(() => result.value.track ? { track: result.value.track } : null);
   const message = computed(() => statusLabels[result.value.status]);
+  const history = computed(() => result.value.history ?? []);
 
   const start = usePoll(async signal => {
     if (!enabled()) return;
     try {
-      result.value = await api('virtualdj', { auth: true, signal });
+      const snapshot = await api('virtualdj', { auth: true, signal });
+      if (enabled() && !signal.aborted) result.value = snapshot;
     } catch {
       if (!signal.aborted) result.value = { status: 'disconnected', track: null };
     }
   }, 1000);
 
-  return { item, message, start };
+  return { item, history, message, start };
 }

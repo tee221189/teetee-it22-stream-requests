@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
+    "test": "npm run build && node --test",
     "start": "node server.mjs"
   },
   "engines": {

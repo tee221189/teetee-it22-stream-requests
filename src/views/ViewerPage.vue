@@ -1,8 +1,10 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { accessKey, api } from '../api.js';
+import { t, language } from '../locale.js';
 import { usePoll } from '../composables/usePoll.js';
 import { useQueue } from '../composables/useQueue.js';
+import { useRequestNotices } from '../composables/useRequestNotices.js';
 import SiteHeader from '../components/SiteHeader.vue';
 import CurrentTrack from '../components/CurrentTrack.vue';
 import QueuePanel from '../components/QueuePanel.vue';
@@ -20,18 +22,19 @@ const loading = ref(true);
 const unavailable = ref(false);
 const busy = ref(false);
 const feedback = ref('');
-const history = ref([]);
-try {
-  const saved = JSON.parse(localStorage.getItem('teetee.requestHistory') || '[]');
-  if (Array.isArray(saved)) history.value = saved.filter(item => item && typeof item.title === 'string' && Number.isFinite(item.at)).slice(0, 100);
-} catch {}
-function clearHistory() {
-  history.value = [];
-  try { localStorage.removeItem('teetee.requestHistory'); } catch {}
-}
-function recordRequest(track) {
-  history.value = [{ title: String(track.title ?? ''), artist: String(track.artist ?? ''), at: Date.now() }, ...history.value].slice(0, 100);
-  try { localStorage.setItem('teetee.requestHistory', JSON.stringify(history.value)); } catch {}
+const { history, notice, clearHistory, recordRequest, desktopSupported, desktopEnabled, enableDesktop } = useRequestNotices(queue);
+const voting = ref(false);
+
+async function vote({ id, selected }) {
+  if (voting.value || !connected.value) return;
+  voting.value = true;
+  try {
+    await update('vote', { auth: Boolean(accessKey), body: { id, selected } });
+  } catch (error) {
+    feedback.value = error.message;
+  } finally {
+    voting.value = false;
+  }
 }
 const canControl = ref(false);
 const controlling = ref(false);
@@ -102,8 +105,8 @@ async function send(name) {
     const body = requestedTrack.source === 'youtube'
       ? { youtube: requestedTrack, name }
       : { id: requestedTrack.id, name };
-    await update('request', { body });
-    recordRequest(requestedTrack);
+    const snapshot = await update('request', { auth: Boolean(accessKey), body });
+    recordRequest(requestedTrack, snapshot);
     if (selectedTrack.value === requestedTrack) selectedTrack.value = null;
     feedback.value = 'ส่งเพลงเข้าคิวแล้ว';
   } catch (error) {
@@ -122,28 +125,28 @@ onMounted(() => {
 <template>
   <SiteHeader>
     <div class="viewer-header-actions">
-      <a v-if="adminAvailable" href="/admin" class="status">{{ canControl ? 'ตั้งค่า OBS และคิว' : 'ควบคุมเพลง' }}</a>
-      <span id="status" class="status" :class="{ open: accepting }">{{ status }}</span>
+      <a v-if="adminAvailable" href="/admin" class="status">{{ canControl ? t('ตั้งค่า OBS และคิว') : t('ควบคุมเพลง') }}</a>
+      <span id="status" class="status" :class="{ open: accepting }">{{ t(status) }}</span>
     </div>
   </SiteHeader>
   <main class="shell">
-    <img class="banner" src="/assets/banner.png" alt="TEETEE IT22 กับแมวส้มหูฟังในห้องสตรีม" width="1865" height="544">
+    <img class="banner" src="/assets/banner.png" :alt="t('TEETEE IT22 กับแมวส้มหูฟังในห้องสตรีม')" width="1865" height="544">
     <div class="page-heading">
-      <h1>ขอเพลงระหว่างสตรีม<span aria-hidden="true"> ♪</span></h1>
-      <p>ค้นหาเพลงจาก YouTube หรือเลือกจากคลัง แล้วส่งเข้าคิวให้เปิดในไลฟ์</p>
+      <h1>{{ t('ขอเพลงระหว่างสตรีม') }}<span aria-hidden="true"> ♪</span></h1>
+      <p>{{ t('ค้นหาเพลงจาก YouTube หรือเลือกจากคลัง แล้วส่งเข้าคิวให้เปิดในไลฟ์') }}</p>
     </div>
     <div class="columns">
       <section class="panel" aria-labelledby="library-title">
         <div class="library-header">
-          <h2 id="library-title">เลือกเพลง</h2>
-          <div class="source-tabs" role="tablist" aria-label="แหล่งเพลง">
+          <h2 id="library-title">{{ t('เลือกเพลง') }}</h2>
+          <div class="source-tabs" role="tablist" :aria-label="t('แหล่งเพลง')">
             <button type="button" role="tab" class="source-tab" :aria-selected="sourceTab === 'youtube'"
               @click="sourceTab = 'youtube'">
               YouTube
             </button>
             <button type="button" role="tab" class="source-tab" :aria-selected="sourceTab === 'local'"
               @click="sourceTab = 'local'">
-              คลังเพลง <span class="count">{{ tracks.length }}</span>
+              {{ t('คลังเพลง') }} <span class="count">{{ tracks.length }}</span>
             </button>
           </div>
         </div>
@@ -160,19 +163,27 @@ onMounted(() => {
         <section class="panel now" aria-labelledby="now-title">
           <div class="disc" aria-hidden="true">♫</div>
           <div>
-            <h2 id="now-title">เพลงบนสตรีม</h2>
+            <h2 id="now-title">{{ t('เพลงบนสตรีม') }}</h2>
             <CurrentTrack :item="queue?.current" />
           </div>
         </section>
         <ViewerPlaybackControls v-if="canControl && queue" :queue="queue" :disabled="controlling || !connected"
           :feedback="controlFeedback" @control="control" />
-        <QueuePanel :items="queue?.pending ?? []" />
-        <section class="panel" aria-label="ประวัติการขอเพลง">
-          <h2>ประวัติการขอเพลงของคุณ</h2>
-          <p v-if="!history.length" class="muted">ยังไม่มีประวัติ</p>
+        <p v-if="notice" class="turn-notice panel" role="alert">{{ t('ถึงคิวเพลงของคุณแล้ว') }} · {{ notice }}</p>
+        <QueuePanel :items="queue?.pending ?? []" :current="queue?.current" :paused="queue?.paused" votable
+          :busy="voting || !connected" @vote="vote" />
+        <section class="panel" :aria-label="t('ประวัติการขอเพลง')">
+          <h2>{{ t('ประวัติการขอเพลงของคุณ') }}</h2>
+          <button v-if="desktopSupported && !desktopEnabled" type="button" @click="enableDesktop">{{ t('เปิดการแจ้งเตือนบนเดสก์ท็อป') }}</button>
+          <p v-if="!history.length" class="muted">{{ t('ยังไม่มีประวัติ') }}</p>
           <template v-else>
-            <button type="button" @click="clearHistory">ล้างประวัติ</button>
-            <ol><li v-for="(entry, index) in history" :key="entry.at + '-' + index">{{ entry.title }} — {{ entry.artist }} <small>{{ new Date(entry.at).toLocaleString('th-TH') }}</small></li></ol>
+            <button type="button" @click="clearHistory">{{ t('ล้างประวัติ') }}</button>
+            <ol class="request-history">
+              <li v-for="(entry, index) in history" :key="entry.at + '-' + index">
+                <div><strong>{{ entry.title }}</strong><small v-if="entry.artist">{{ entry.artist }}</small></div>
+                <time :datetime="new Date(entry.at).toISOString()">{{ new Date(entry.at).toLocaleString(language) }}</time>
+              </li>
+            </ol>
           </template>
         </section>
       </aside>

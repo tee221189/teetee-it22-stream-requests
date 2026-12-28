@@ -25,3 +25,27 @@
 .admin-preview-audio { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .preview-toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .88rem; cursor: pointer; }
 .preview-toggle input { accent-color: var(--cyan); }
+.rules-grid { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+.rule-field select, .ban-list li { background: var(--control); }
+.dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block: 1rem; }
+.dashboard-grid .data-panel { grid-column: 1 / -1; }
+.dashboard-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; align-items: end; }
+.dashboard-form label { display: grid; gap: .4rem; color: var(--muted); }
+.dashboard-form label.check-field { display: flex; }
+.dashboard-form + .dashboard-form { border-top: 1px solid var(--border); margin-top: .9rem; padding-top: .9rem; }
+.dashboard-form .actions { margin: 0; }
+.stats-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+.stats-list > div { padding: .7rem; border-radius: .6rem; background: var(--raised); }
+.stats-list dt { color: var(--muted); font-size: .9rem; }
+.stats-list dd { margin: .2rem 0 0; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.audit-list { padding: 0; margin: .5rem 0; list-style: none; max-height: 14rem; overflow: auto; }
+.audit-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .6rem; padding: .35rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.audit-list time { color: var(--muted); font-size: .85rem; }
+.appearance-field { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+input[type="color"] { width: 3.5rem; height: 2.3rem; padding: .2rem; }
+@media (max-width: 760px) {
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .dashboard-form { grid-template-columns: minmax(0, 1fr); }
+}

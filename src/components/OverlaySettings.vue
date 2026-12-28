@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { layouts, makeOverlayUrl, normalizeOverlaySettings } from '../overlaySettings.js';
+import { useMediaProgress } from '../composables/useMediaProgress.js';
+import { language, t } from '../locale.js';
 import { useVirtualDj } from '../composables/useVirtualDj.js';
 import ObsWidget from './ObsWidget.vue';
 import YouTubePlayer from './YouTubePlayer.vue';
@@ -9,6 +11,7 @@ import '../styles/overlay-settings.css';
 const props = defineProps({
   obsKey: { type: String, required: true },
   current: { type: Object, default: null },
+  next: Object,
   paused: Boolean,
   volume: { type: Number, default: 65 },
   maxDurationSeconds: { type: Number, default: 300 },
@@ -19,7 +22,7 @@ const emit = defineEmits(['ended', 'tooLong', 'embedBlocked', 'playerError']);
 const storageKey = 'teetee.overlaySettings';
 const autoplayStorageKey = 'teetee.overlayAutoplay';
 const cloudMode = import.meta.env.MODE === 'vercel';
-const example = { track: { title: 'เพลงตัวอย่าง', artist: 'TEETEE IT22' }, name: 'เพื่อนในแชต' };
+const example = { track: { title: t('เพลงตัวอย่าง'), artist: 'TEETEE IT22' }, name: t('เพื่อนในแชต') };
 const preferences = ref(loadSettings());
 const autoPlay = ref(loadAutoplay());
 const copyFeedback = ref('');
@@ -30,11 +33,12 @@ const ytState = ref({ state: 'loading', message: '' });
 const audioBlocked = ref(false);
 
 const selectedLayout = computed(() => layouts.find(layout => layout.id === preferences.value.layout));
-const link = computed(() => makeOverlayUrl(location.origin, props.obsKey, preferences.value));
+const link = computed(() => makeOverlayUrl(location.origin, props.obsKey, { ...preferences.value, language }));
 const usesVirtualDj = computed(() => preferences.value.source !== 'queue');
 const usesQueue = computed(() => preferences.value.source !== 'virtualdj');
-const { item: virtualDjItem, message: virtualDjMessage, start: startVirtualDj } = useVirtualDj(() => usesVirtualDj.value);
+const { item: virtualDjItem, history: virtualDjHistory, message: virtualDjMessage, start: startVirtualDj } = useVirtualDj(() => usesVirtualDj.value);
 const previewQueueItem = computed(() => usesQueue.value ? props.current : null);
+const progress = useMediaProgress(previewAudioEl, ytPlayer, previewQueueItem);
 const previewItem = computed(() => previewQueueItem.value ?? (usesVirtualDj.value ? virtualDjItem.value : null));
 
 const isYouTubeIframe = computed(() => (
@@ -164,44 +168,55 @@ async function copyLink() {
 <template>
   <section class="panel overlay-settings" aria-labelledby="overlay-settings-title">
     <div class="overlay-settings-heading">
-      <h2 id="overlay-settings-title">ตั้งค่าวิดเจ็ต OBS</h2>
+      <h2 id="overlay-settings-title">{{ t('ตั้งค่าวิดเจ็ต OBS') }}</h2>
       <label v-if="usesQueue" class="autoplay-toggle">
         <input id="overlay-autoplay" v-model="autoPlay" type="checkbox">
-        เล่นเพลงอัตโนมัติและต่อเพลงถัดไป
+        {{ t('เล่นเพลงอัตโนมัติและต่อเพลงถัดไป') }}
       </label>
     </div>
     <div class="overlay-settings-grid">
       <div class="overlay-options">
         <label v-if="!cloudMode" class="overlay-source">
-          แหล่งชื่อเพลง
+          {{ t('แหล่งชื่อเพลง') }}
           <select id="overlay-source" v-model="preferences.source">
-            <option value="auto">อัตโนมัติ · คิวเพลง + VirtualDJ</option>
-            <option value="queue">คิวเพลงของเว็บ</option>
-            <option value="virtualdj">VirtualDJ · ประวัติการเล่น</option>
+            <option value="auto">{{ t('อัตโนมัติ · คิวเพลง + VirtualDJ') }}</option>
+            <option value="queue">{{ t('คิวเพลงของเว็บ') }}</option>
+            <option value="virtualdj">{{ t('VirtualDJ · ประวัติการเล่น') }}</option>
           </select>
         </label>
         <fieldset>
-          <legend>เลย์เอาต์</legend>
+          <legend>{{ t('เลย์เอาต์') }}</legend>
           <label v-for="layout in layouts" :key="layout.id" class="layout-option">
             <input v-model="preferences.layout" name="overlay-layout" type="radio" :value="layout.id">
-            {{ layout.label }}
+            {{ t(layout.label) }}
           </label>
         </fieldset>
         <label v-if="usesQueue" class="requester-option">
           <input id="overlay-requester" v-model="preferences.showRequester" type="checkbox">
-          แสดงชื่อผู้ขอเพลง
+          {{ t('แสดงชื่อผู้ขอเพลง') }}
         </label>
+        <label v-if="usesQueue" class="requester-option"><input v-model="preferences.showProgress" type="checkbox">{{ t('แสดงความคืบหน้า') }}</label>
+        <label v-if="usesQueue" class="requester-option"><input v-model="preferences.showNext" type="checkbox">{{ t('แสดงเพลงถัดไป') }}</label>
+        <label class="appearance-field">{{ t('สีเน้น') }}<input v-model="preferences.accent" type="color"></label>
+        <label class="appearance-field">{{ t('สีพื้นหลัง') }}<input v-model="preferences.background" type="color"></label>
+        <label class="appearance-field">{{ t('แบบอักษร') }}<select v-model="preferences.font">
+          <option value="system">{{ t('มาตรฐาน') }}</option><option value="serif">Serif</option><option value="mono">Mono</option>
+        </select></label>
+        <label class="appearance-field">{{ t('แอนิเมชัน') }}<select v-model="preferences.animation">
+          <option value="none">{{ t('ไม่มี') }}</option><option value="fade">{{ t('ค่อย ๆ ปรากฏ') }}</option><option value="slide">{{ t('เลื่อนขึ้น') }}</option>
+        </select></label>
       </div>
       <div class="overlay-preview-panel">
         <div class="overlay-preview-heading">
-          <h3>พรีวิววิดเจ็ต</h3>
-          <span class="muted">{{ previewItem ? (previewQueueItem ? 'เพลงปัจจุบัน' : 'เพลงล่าสุด') : 'เพลงตัวอย่าง' }}</span>
+          <h3>{{ t('พรีวิววิดเจ็ต') }}</h3>
+          <span class="muted">{{ previewItem ? (previewQueueItem ? t('เพลงปัจจุบัน') : t('เพลงล่าสุด')) : t('เพลงตัวอย่าง') }}</span>
         </div>
         <div id="overlay-preview" class="overlay-preview">
           <ObsWidget :item="previewItem ?? example" :status="previewStatus"
-            :layout="preferences.layout" :show-requester="usesQueue && preferences.showRequester">
+            :settings="preferences" :show-requester="usesQueue && preferences.showRequester"
+            :next="usesQueue ? next : null" :progress="progress">
             <button v-if="needsStartClick" id="overlay-play-now" type="button" @click="startPlaybackNow">
-              เล่นเพลง
+              {{ t('เล่นเพลง') }}
             </button>
           </ObsWidget>
         </div>
@@ -227,19 +242,23 @@ async function copyLink() {
         <audio v-show="false" ref="previewAudioEl" preload="auto"
           @ended="previewQueueItem && emit('ended', previewQueueItem.id)"></audio>
         <p v-if="autoPlay && usesQueue" class="overlay-source-status muted" role="status">
-          เมื่อเปิดหน้านี้ไว้ เพลงในคิวจะเล่นและต่อเพลงถัดไปอัตโนมัติ (ปิดช่องด้านบนได้หากใช้เสียงจาก Browser Source /obs เพื่อกันเสียงซ้อน)
+          {{ t('เมื่อเปิดหน้านี้ไว้ เพลงในคิวจะเล่นและต่อเพลงถัดไปอัตโนมัติ (ปิดช่องด้านบนได้หากใช้เสียงจาก Browser Source /obs เพื่อกันเสียงซ้อน)') }}
         </p>
-        <p v-if="usesVirtualDj" class="overlay-source-status muted" role="status">{{ virtualDjMessage }}</p>
+        <p v-if="usesVirtualDj" class="overlay-source-status muted" role="status">{{ t(virtualDjMessage) }}</p>
+        <details v-if="usesVirtualDj && virtualDjHistory.length">
+          <summary>{{ t('ประวัติ VirtualDJ') }}</summary>
+          <ol class="audit-list"><li v-for="(entry, index) in virtualDjHistory" :key="index"><span>{{ entry.time }}</span> {{ entry.title }} · {{ entry.artist }}</li></ol>
+        </details>
       </div>
     </div>
     <div class="overlay-link">
-      <label for="obs-link">ลิงก์ Browser Source</label>
+      <label for="obs-link">{{ t('ลิงก์ Browser Source') }}</label>
       <div class="overlay-link-row">
         <input id="obs-link" ref="linkInput" type="text" readonly :value="link" spellcheck="false">
-        <button id="copy-obs-link" type="button" @click="copyLink">คัดลอกลิงก์</button>
+        <button id="copy-obs-link" type="button" @click="copyLink">{{ t('คัดลอกลิงก์') }}</button>
       </div>
-      <p class="muted">ขนาดแนะนำ {{ selectedLayout.width }} × {{ selectedLayout.height }} px</p>
-      <p v-if="copyFeedback" id="obs-copy-feedback" class="feedback" role="status">{{ copyFeedback }}</p>
+      <p class="muted">{{ t('ขนาดแนะนำ') }} {{ selectedLayout.width }} × {{ selectedLayout.height }} px</p>
+      <p v-if="copyFeedback" id="obs-copy-feedback" class="feedback" role="status">{{ t(copyFeedback) }}</p>
     </div>
   </section>
 </template>

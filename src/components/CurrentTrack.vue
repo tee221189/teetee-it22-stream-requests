@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../locale.js';
 import { computed } from 'vue';
 
 const props = defineProps({
@@ -12,15 +13,15 @@ const metadata = computed(() => {
     : (props.item.audioStatus === 'preparing' ? 'กำลังเตรียมเสียง' : '');
   return [
     props.item.track.artist,
-    'ขอโดย ' + props.item.name,
-    statusLabel,
+    props.item.name ? t('ขอโดย {name}', { name: props.item.name }) : '',
+    t(statusLabel),
   ].filter(Boolean).join(' · ');
 });
 </script>
 
 <template>
   <div class="current-track">
-    <strong id="track-title">{{ item?.track.title ?? 'ยังไม่มีเพลง' }}</strong>
+    <strong id="track-title">{{ item?.track.title ?? t('ยังไม่มีเพลง') }}</strong>
     <p v-if="item" id="track-meta" class="muted">{{ metadata }}</p>
   </div>
 </template>

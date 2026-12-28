@@ -18,6 +18,12 @@ import {
   searchYouTube,
 } from './youtube.mjs';
 
+import {
+  acceptingRequests, applyQueueFeatures, auditEvent, checkRequestLimit, clientIdentity,
+  createRateLimiter, durationOf, finishTrack, makeBackup, normalizeFeatures, queueView,
+  readCatalog, recordRequest, requesterKey, restoreSettings, voteForTrack,
+} from './streamFeatures.mjs';
+
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, 'dist');
 const pageFile = join(dist, 'index.html');
@@ -86,9 +92,10 @@ function normalizeState(raw) {
     ? raw.bannedTracks.filter(entry => entry && isValidVideoId(entry.videoId))
     : [];
   const bannedRequesters = Array.isArray(raw?.bannedRequesters)
-    ? [...new Set(raw.bannedRequesters.filter(name => typeof name === 'string' && name.trim()).map(n => n.trim().toLocaleLowerCase('th')))]
+    ? [...new Set(raw.bannedRequesters.filter(name => typeof name === 'string' && name.trim()).map(requesterKey))]
     : [];
   return {
+    ...normalizeFeatures(raw),
     accepting: raw?.accepting !== false,
     paused: Boolean(raw?.paused),
     volume: Number.isInteger(raw?.volume) && raw.volume >= 0 && raw.volume <= 100 ? raw.volume : 65,
@@ -119,7 +126,25 @@ function scanMusic() {
 }
 if (!process.env.MUSIC_DIR) mkdirSync(musicDirectory, { recursive: true });
 mkdirSync(cacheDirectory, { recursive: true });
-let library = scanMusic();
+function withCatalog(tracks, metadata) {
+  return new Map([...tracks].map(([id, track]) => {
+    const entry = metadata[id];
+    return [id, entry ? { ...track, title: entry.title, artist: entry.artist, duration: entry.duration } : track];
+  }));
+}
+
+function catalogOf(tracks) {
+  return { version: 1, mode: 'local', tracks: [...tracks.values()].map(publicTrack) };
+}
+
+function importCatalog(next, input) {
+  const tracks = scanMusic();
+  const rows = readCatalog(input, 'local');
+  next.libraryMetadata = Object.fromEntries(rows.filter(row => tracks.has(row.id)).map(row => [row.id, row]));
+  return withCatalog(tracks, next.libraryMetadata);
+}
+
+let library = withCatalog(scanMusic(), state.libraryMetadata);
 let ytDlpStatus = { available: false, error: 'กำลังตรวจสอบ yt-dlp' };
 void checkYtDlp().then(status => {
   ytDlpStatus = status;
@@ -131,9 +156,14 @@ function advance(next) {
     next.current = next.pending.shift() ?? null;
   } while (next.current?.audioStatus === 'error');
 }
+const eventClients = new Set();
+
 function saveState(next, syncDownloads = true) {
   save('queue.json', next);
   state = next;
+  for (const client of eventClients) {
+    if (!client.write('data: queue\n\n')) client.destroy();
+  }
   if (syncDownloads) scheduleYouTubeSync();
 }
 function publicTrack(track) {
@@ -142,7 +172,7 @@ function publicTrack(track) {
     return { id, source: 'youtube', videoId, url, title, artist, duration: duration ?? null };
   }
   const { id, title, artist } = track;
-  return { id, source: 'local', title, artist };
+  return { id, source: 'local', title: title.slice(0, 200), artist: artist.slice(0, 120), duration: durationOf(track) };
 }
 function isValidQueueItem(item, tracks) {
   if (!item?.track) return false;
@@ -174,14 +204,17 @@ function reconcile(next, tracks) {
   next.pending = next.pending.filter(item => {
     if (!isValidQueueItem(item, tracks)) return false;
     if (item.track.source === 'youtube' && bannedIds.has(item.track.videoId)) return false;
-    if (bannedNames.has((item.name || '').trim().toLocaleLowerCase('th'))) return false;
+    if (bannedNames.has(requesterKey(item.name))) return false;
     return true;
   });
   const currentBanned = next.current && (
     (next.current.track?.source === 'youtube' && bannedIds.has(next.current.track.videoId))
-    || bannedNames.has((next.current.name || '').trim().toLocaleLowerCase('th'))
+    || bannedNames.has(requesterKey(next.current.name))
   );
-  if (!isValidQueueItem(next.current, tracks) || currentBanned) advance(next);
+  if (!isValidQueueItem(next.current, tracks) || currentBanned) {
+    finishTrack(next, 'skip');
+    advance(next);
+  }
   for (const item of [next.current, ...next.pending].filter(Boolean)) {
     refreshQueueItem(item, tracks, next.playbackMode);
   }
@@ -239,6 +272,7 @@ function syncYouTubeQueue() {
         let changed = false;
         if (next.current?.track?.source === 'youtube' && next.current.track.videoId === videoId) {
           if (error.status === 404) {
+            finishTrack(next, 'skip');
             advance(next);
           } else {
             next.current.audioStatus = 'error';
@@ -276,27 +310,32 @@ function json(response, status, value) {
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
-async function readBody(request) {
-  if (request.headers['content-type']?.split(';')[0] !== 'application/json') fail(415, 'ต้องส่งข้อมูลแบบ JSON');
+async function readBody(request, limit = 4096) {
+  if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') fail(415, 'ต้องส่งข้อมูลแบบ JSON');
+  if (Number(request.headers['content-length']) > limit) fail(413, 'ข้อมูลใหญ่เกินกำหนด');
   let bytes = 0;
   const chunks = [];
-  for await (const chunk of request) {
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length;
-    if (bytes <= 4096) chunks.push(chunk);
+    if (bytes > limit) {
+      request.resume();
+      fail(413, 'ข้อมูลใหญ่เกินกำหนด');
+    }
+    chunks.push(chunk);
   }
-  if (bytes > 4096) fail(413, 'ข้อมูลใหญ่เกินกำหนด');
   let body;
   try { body = JSON.parse(Buffer.concat(chunks)); } catch { fail(400, 'ข้อมูล JSON ไม่ถูกต้อง'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'ข้อมูลไม่ถูกต้อง');
   return body;
 }
 
-const cooldowns = new Map();
+const limitPublicApi = createRateLimiter(10_000, 90);
+const limitVote = createRateLimiter(10_000, 12);
 const searchCooldowns = new Map();
 const searchCache = new Map();
 
 function clientIp(request) {
-  const address = request.socket.remoteAddress;
+  const address = request.socket.remoteAddress || 'local';
   const forwarded = request.headers['x-forwarded-for'];
   return process.env.TRUST_REQUEST_PROXY === '1' && request.socket.localPort === requestPort
     && (address === '127.0.0.1' || address === '::1') && typeof forwarded === 'string'
@@ -311,7 +350,7 @@ function purgeExpired(map, now) {
 
 async function handleYouTubeSearch(request, url) {
   const query = (url.searchParams.get('q') || '').trim();
-  if (!query) fail(400, 'กรุณาใส่ชื่อเพลง ศิลปิน หรือลิงก์ YouTube');
+  if (!query || query.length > 500) fail(400, 'กรุณาใส่ชื่อเพลง ศิลปิน หรือลิงก์ YouTube');
   const maxDurationSeconds = state.maxDurationSeconds;
   const parsedUrl = parseYouTubeUrl(query);
   const bannedIds = new Set(state.bannedTracks.map(entry => entry.videoId));
@@ -340,23 +379,21 @@ async function handleYouTubeSearch(request, url) {
   return results.map(item => ({ ...item, banned: bannedIds.has(item.videoId) }));
 }
 
-function publicQueueSnapshot(viewerOnly) {
-  if (!viewerOnly) return { ...state, adminAvailable: true };
-  const { bannedTracks, bannedRequesters: _, cookiesBrowser: __, ...rest } = state;
-  return {
-    ...rest,
-    bannedVideoIds: bannedTracks.map(entry => entry.videoId),
-    adminAvailable: false,
-  };
+function publicQueueSnapshot(request, viewerOnly) {
+  return queueView(state, {
+    admin: !viewerOnly && hasRole(request, 'admin'),
+    adminAvailable: !viewerOnly,
+    identity: clientIdentity(clientIp(request), keys.obs),
+  });
 }
 
-function enqueue(request, body) {
+function enqueue(identity, body) {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  if (!state.accepting) fail(409, 'ตอนนี้ปิดรับคำขอเพลง');
+  if (!acceptingRequests(state)) fail(409, 'ตอนนี้ปิดรับคำขอเพลง');
   if (!name || [...name].length > 32 || /[\u0000-\u001f\u007f]/u.test(name)) {
     fail(400, 'กรุณาเลือกเพลงและใส่ชื่อผู้ขอ 1–32 ตัวอักษร');
   }
-  if (state.bannedRequesters.includes(name.toLocaleLowerCase('th'))) {
+  if (state.bannedRequesters.includes(requesterKey(name))) {
     fail(403, 'ชื่อผู้ขอนี้ถูกระงับสิทธิ์การขอเพลง');
   }
 
@@ -383,30 +420,28 @@ function enqueue(request, body) {
     track = publicTrack(localTrack);
   }
 
-  if (state.pending.length >= 30) fail(409, 'คิวเต็มแล้ว ลองอีกครั้งภายหลัง');
+  checkRequestLimit(state, name, identity);
   if ([state.current, ...state.pending].some(item => item?.track.id === track.id)) fail(409, 'เพลงนี้อยู่ในคิวแล้ว');
-  const ip = clientIp(request);
-  const now = Date.now();
-  purgeExpired(cooldowns, now);
-  if (cooldowns.has(ip)) fail(429, 'รอ 10 วินาทีก่อนขอเพลงถัดไป');
   const next = structuredClone(state);
-  next.pending.push({ id: randomUUID(), track, name, audioStatus });
+  const item = { id: randomUUID(), track, name, audioStatus };
+  next.pending.push(item);
   if (!next.current) advance(next);
+  recordRequest(next, item, identity);
   saveState(next);
-  cooldowns.set(ip, now + 10_000);
 }
 function adminAction(body) {
   const next = structuredClone(state);
   let tracks = library;
-  switch (body.action) {
+  if (!applyQueueFeatures(next, body)) switch (body.action) {
     case 'pause': next.paused = true; break;
     case 'resume': next.paused = false; break;
     case 'skip':
       if (!next.current || next.current.id !== body.id) fail(409, 'เพลงเปลี่ยนแล้ว กรุณาลองอีกครั้ง');
+      finishTrack(next, 'skip');
       advance(next);
       break;
     case 'remove': next.pending = next.pending.filter(item => item.id !== body.id); break;
-    case 'toggle': next.accepting = !next.accepting; break;
+    case 'toggle': next.accepting = !acceptingRequests(next); next.requestWindow = null; break;
     case 'volume':
       if (!Number.isInteger(body.value) || body.value < 0 || body.value > 100) fail(400, 'ระดับเสียงต้องอยู่ระหว่าง 0 ถึง 100');
       next.volume = body.value;
@@ -474,23 +509,24 @@ function adminAction(body) {
       next.bannedTracks = next.bannedTracks.filter(entry => entry.videoId !== body.videoId);
       break;
     case 'banRequester': {
-      const name = typeof body.name === 'string' ? body.name.trim().toLocaleLowerCase('th') : '';
-      if (!name) fail(400, 'กรุณาระบุชื่อผู้ขอที่จะแบน');
+      const name = requesterKey(body.name);
+      if (!name || [...name].length > 32) fail(400, 'กรุณาระบุชื่อผู้ขอที่จะแบน');
       if (!next.bannedRequesters.includes(name)) next.bannedRequesters.push(name);
       reconcile(next, tracks);
       break;
     }
     case 'unbanRequester': {
-      const name = typeof body.name === 'string' ? body.name.trim().toLocaleLowerCase('th') : '';
+      const name = requesterKey(body.name);
       next.bannedRequesters = next.bannedRequesters.filter(entry => entry !== name);
       break;
     }
     case 'scan':
-      try { tracks = scanMusic(); } catch { fail(400, 'อ่านโฟลเดอร์เพลงไม่ได้'); }
+      try { tracks = withCatalog(scanMusic(), next.libraryMetadata); } catch { fail(400, 'อ่านโฟลเดอร์เพลงไม่ได้'); }
       reconcile(next, tracks);
       break;
     default: fail(400, 'ไม่พบคำสั่ง');
   }
+  if (body.action !== 'skip') auditEvent(next, body.action);
   saveState(next);
   library = tracks;
 }
@@ -558,7 +594,7 @@ async function serveAudio(request, response, url) {
   stream.pipe(response);
 }
 
-const viewerPaths = new Set(['/', '/api/library', '/api/state', '/api/request', '/api/youtube/search']);
+const viewerPaths = new Set(['/', '/api/library', '/api/state', '/api/request', '/api/vote', '/api/health', '/api/events', '/api/youtube/search']);
 const defaultCsp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const adminCsp = "default-src 'none'; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com; media-src 'self'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 async function handle(request, response, viewerOnly = false) {
@@ -571,6 +607,8 @@ async function handle(request, response, viewerOnly = false) {
     response.setHeader('Content-Security-Policy', isYouTubePage ? adminCsp : defaultCsp);
     const assetType = /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|png)$/.test(path) && assetTypes.get(extname(path));
     if (viewerOnly && !assetType && !viewerPaths.has(path)) fail(404, 'ไม่พบหน้านี้');
+    const identity = clientIdentity(clientIp(request), keys.obs);
+    if (path.startsWith('/api/') && !hasRole(request, 'admin') && !hasRole(request, 'obs')) limitPublicApi(identity);
     if (['GET', 'HEAD'].includes(request.method) && (pages.has(path) || assetType)) {
       const file = assetType ? join(dist, path.slice(1)) : pageFile;
       const type = assetType || 'text/html; charset=utf-8';
@@ -580,8 +618,24 @@ async function handle(request, response, viewerOnly = false) {
       return response.end(request.method === 'HEAD' ? undefined : content);
     }
     if (['GET', 'HEAD'].includes(request.method) && path.startsWith('/audio/')) return await serveAudio(request, response, url);
+    if (request.method === 'GET' && path === '/api/events') {
+      if (eventClients.size >= 200) fail(503, 'มีผู้เชื่อมต่อคิวจำนวนมาก');
+      response.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no',
+      });
+      response.write('retry: 3000\ndata: queue\n\n');
+      eventClients.add(response);
+      const heartbeat = setInterval(() => {
+        if (!response.write(': heartbeat\n\n')) response.destroy();
+      }, 15_000);
+      response.once('close', () => {
+        clearInterval(heartbeat);
+        eventClients.delete(response);
+      });
+      return;
+    }
     if (request.method === 'GET' && path === '/api/state') {
-      return json(response, 200, publicQueueSnapshot(viewerOnly));
+      return json(response, 200, publicQueueSnapshot(request, viewerOnly));
     }
     if (request.method === 'GET' && path === '/api/youtube/search') {
       return json(response, 200, await handleYouTubeSearch(request, url));
@@ -600,23 +654,52 @@ async function handle(request, response, viewerOnly = false) {
       return json(response, 200, { tracks: library.size, obsKey: keys.obs, ytDlp: ytDlpStatus });
     }
     if (request.method === 'POST' && path === '/api/request') {
-      enqueue(request, await readBody(request));
-      return json(response, 201, publicQueueSnapshot(viewerOnly));
+      enqueue(identity, await readBody(request));
+      return json(response, 201, publicQueueSnapshot(request, viewerOnly));
     }
     if (request.method === 'POST' && path === '/api/admin') {
       if (!hasRole(request, 'admin')) fail(401, 'กุญแจผู้ดูแลไม่ถูกต้อง');
       adminAction(await readBody(request));
-      return json(response, 200, state);
+      return json(response, 200, publicQueueSnapshot(request, viewerOnly));
+    }
+    if (request.method === 'GET' && path === '/api/health') {
+      return json(response, 200, { status: 'ok', mode: 'local', at: Date.now(), ...(hasRole(request, 'admin') ? { tracks: library.size, uptime: Math.floor(process.uptime()), providerReady: ytDlpStatus.available } : {}) });
+    }
+    if (request.method === 'POST' && path === '/api/vote') {
+      limitVote(identity);
+      const { id, selected } = await readBody(request);
+      const next = structuredClone(state);
+      if (voteForTrack(next, id, identity, selected)) saveState(next, false);
+      return json(response, 200, publicQueueSnapshot(request, viewerOnly));
+    }
+    if (path === '/api/maintenance') {
+      if (!hasRole(request, 'admin')) fail(401, 'กุญแจผู้ดูแลไม่ถูกต้อง');
+      if (request.method === 'GET') {
+        return json(response, 200, url.searchParams.get('type') === 'catalog' ? catalogOf(library) : makeBackup(state, catalogOf(library)));
+      }
+      if (request.method === 'POST') {
+        const body = await readBody(request, 2_000_000);
+        const next = structuredClone(state);
+        if (body.type === 'backup') restoreSettings(next, body.data);
+        else if (body.type !== 'catalog') fail(400, 'ประเภทไฟล์ไม่ถูกต้อง');
+        const tracks = importCatalog(next, body.type === 'backup' ? body.data.catalog : body.data);
+        reconcile(next, tracks);
+        auditEvent(next, body.type === 'backup' ? 'restore' : 'import');
+        saveState(next);
+        library = tracks;
+        return json(response, 200, publicQueueSnapshot(request, viewerOnly));
+      }
     }
     if (request.method === 'POST' && path === '/api/ended') {
       if (!hasRole(request, 'obs')) fail(401, 'กุญแจ OBS ไม่ถูกต้อง');
       const body = await readBody(request);
       if (state.current?.id === body.id) {
         const next = structuredClone(state);
+        finishTrack(next, 'ended');
         advance(next);
         saveState(next);
       }
-      return json(response, 200, state);
+      return json(response, 200, publicQueueSnapshot(request, viewerOnly));
     }
     fail(404, 'ไม่พบหน้านี้');
   } catch (error) {

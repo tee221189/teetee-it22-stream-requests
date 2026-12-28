@@ -66,3 +66,59 @@ input::placeholder { color: #a196b4; }
   .panel { padding: 15px; }
   .page-heading { margin: 19px 0 16px; }
 }
+:root {
+  --control: #231e32;
+  --raised: #2a233c;
+  --page-surface: #141222;
+  --focus-ring: #91f4f4;
+  --surface-accent: #293844;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ink: #29223a;
+  --muted: #615971;
+  --panel: #fffafd;
+  --border: #d5c8df;
+  --cyan: #075d6b;
+  --pink: #8f2465;
+  --control: #fffefd;
+  --raised: #f0e8f6;
+  --page-surface: #f5eff8;
+  --focus-ring: #126f80;
+  --surface-accent: #e3f3f6;
+}
+body:not(.obs-page) {
+  background: radial-gradient(ellipse at 5% 0%, color-mix(in srgb, var(--cyan) 13%, transparent), transparent 45%),
+    radial-gradient(ellipse at 90% 15%, color-mix(in srgb, var(--pink) 11%, transparent), transparent 48%), var(--page-surface);
+}
+button, input:not([type="range"]), select { background: var(--control); color: var(--ink); }
+select {
+  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+  padding: .65rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+}
+input:is([type="checkbox"], [type="radio"]), progress { accent-color: var(--cyan); }
+input::placeholder { color: var(--muted); }
+:focus-visible { outline-color: var(--focus-ring); }
+.topbar { padding-block: .75rem; }
+.header-controls, .section-heading { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+.header-controls { justify-content: flex-end; }
+.header-option { min-width: 2.5rem; padding: .45rem .55rem; }
+.section-heading { justify-content: space-between; margin-bottom: 13px; }
+.section-heading h2 { margin: 0; }
+.status { background: var(--raised); }
+.panel { box-shadow: 0 12px 28px #140e201f; }
+.note, .position { background: var(--surface-accent); }
+.position[draggable="true"] { cursor: grab; }
+.queue-list li { flex-wrap: wrap; }
+.queue-list li.drop-target { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.queue-list li > button[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+.queue-note { margin-top: .65rem; font-size: .86rem; }
+@media (max-width: 540px) {
+  .topbar { flex-wrap: wrap; }
+  .header-controls { justify-content: flex-start; }
+  .section-heading button, .queue-list li > button { padding: .45rem .55rem; }
+}
