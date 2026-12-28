@@ -11,6 +11,7 @@ const props = defineProps({
   paused: Boolean,
 });
 const storageKey = 'teetee.overlaySettings';
+const cloudMode = import.meta.env.MODE === 'vercel';
 const example = { track: { title: 'เพลงตัวอย่าง', artist: 'TEETEE IT22' }, name: 'เพื่อนในแชต' };
 const preferences = ref(loadSettings());
 const copyFeedback = ref('');
@@ -31,9 +32,11 @@ onMounted(startVirtualDj);
 
 function loadSettings() {
   try {
-    return normalizeOverlaySettings(JSON.parse(localStorage.getItem(storageKey)));
+    const settings = normalizeOverlaySettings(JSON.parse(localStorage.getItem(storageKey)));
+    if (cloudMode) settings.source = 'queue';
+    return settings;
   } catch {
-    return normalizeOverlaySettings();
+    return normalizeOverlaySettings(cloudMode ? { source: 'queue' } : undefined);
   }
 }
 
@@ -63,7 +66,7 @@ async function copyLink() {
     <h2 id="overlay-settings-title">ตั้งค่าวิดเจ็ต OBS</h2>
     <div class="overlay-settings-grid">
       <div class="overlay-options">
-        <label class="overlay-source">
+        <label v-if="!cloudMode" class="overlay-source">
           แหล่งชื่อเพลง
           <select id="overlay-source" v-model="preferences.source">
             <option value="auto">อัตโนมัติ · คิวเพลง + VirtualDJ</option>

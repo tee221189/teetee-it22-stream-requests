@@ -26,6 +26,8 @@ const cookieBrowsers = [
 ];
 
 const { queue, connected, start, update } = useQueue();
+const cloudMode = import.meta.env.MODE === 'vercel';
+const newCloudTrack = ref({ title: '', artist: '', url: '', authorizedForPlayback: false });
 const access = ref('กำลังตรวจสอบสิทธิ์');
 const obsKey = ref('');
 const feedback = ref('');
@@ -82,7 +84,7 @@ async function loadAdminSettings() {
   const ytText = result.ytDlp?.available
     ? `yt-dlp (${result.ytDlp.version}) พร้อมใช้งาน`
     : (result.ytDlp?.error || 'ไม่พบ yt-dlp');
-  access.value = `คลังเพลง ${result.tracks} เพลง · ${ytText}`;
+  access.value = `คลังเพลง ${result.tracks} เพลง · ${cloudMode ? 'คิวบนคลาวด์' : ytText}`;
   obsKey.value = result.obsKey;
 }
 
@@ -91,12 +93,19 @@ async function act(action, extra = {}) {
   busy.value = true;
   try {
     await update('admin', { auth: true, body: { action, ...extra } });
-    if (action === 'scan') await loadAdminSettings();
+    if (action === 'scan' || action === 'addTrack') await loadAdminSettings();
     feedback.value = action === 'scan' ? 'อัปเดตคลังเพลงแล้ว' : 'บันทึกแล้ว';
+    return true;
   } catch (error) {
     feedback.value = error.message;
   } finally {
     busy.value = false;
+  }
+}
+
+async function addCloudTrack() {
+  if (await act('addTrack', newCloudTrack.value)) {
+    newCloudTrack.value = { title: '', artist: '', url: '', authorizedForPlayback: false };
   }
 }
 
@@ -203,24 +212,37 @@ onMounted(async () => {
             <button id="accept" type="button" :disabled="busy || !connected" @click="act('toggle')">
               {{ queue.accepting ? 'ปิดรับคำขอ' : 'เปิดรับคำขอ' }}
             </button>
-            <button id="scan" type="button" :disabled="busy || !connected" @click="act('scan')">สแกนคลังเพลง</button>
+            <button v-if="!cloudMode" id="scan" type="button" :disabled="busy || !connected" @click="act('scan')">สแกนคลังเพลง</button>
           </div>
-          <div v-if="queue.playbackMode === 'ytdlp'" class="admin-preview-audio">
+          <div v-if="cloudMode || queue.playbackMode === 'ytdlp'" class="admin-preview-audio">
             <label class="preview-toggle">
               <input v-model="previewAdminAudio" type="checkbox">
               ฟังเสียงตัวอย่างในหน้า Admin ด้วย (ปิดไว้เมื่อเปิด OBS เพื่อกันเสียงซ้อน)
             </label>
-            <audio v-show="ytdlpAudioSrc" ref="previewAudioEl" controls class="yt-fallback-audio"></audio>
+            <audio v-show="ytdlpAudioSrc" ref="previewAudioEl" controls class="yt-fallback-audio"
+              @ended="cloudMode && ytdlpAudioSrc && autoAdvance(queue.current?.id)"></audio>
           </div>
           <p id="feedback" class="feedback" role="status">{{ connected ? feedback : 'กำลังเชื่อมต่อใหม่' }}</p>
         </section>
-        <QueuePanel :items="queue.pending" editable bannable :busy="busy || !connected"
+        <QueuePanel :items="queue.pending" editable :bannable="!cloudMode" :busy="busy || !connected"
           @remove="act('remove', { id: $event })"
           @ban-track="act('banTrack', { id: $event.id })"
           @ban-requester="act('banRequester', { name: $event })" />
       </div>
 
-      <section class="panel rules-panel" aria-labelledby="rules-title">
+      <section v-if="cloudMode" class="panel rules-panel" aria-labelledby="cloud-library-title">
+        <h2 id="cloud-library-title">เพิ่มเพลงเข้าคลัง</h2>
+        <form @submit.prevent="addCloudTrack">
+          <div class="rules-grid">
+            <label class="rule-field">ชื่อเพลง<input v-model.trim="newCloudTrack.title" required maxlength="160"></label>
+            <label class="rule-field">ศิลปิน<input v-model.trim="newCloudTrack.artist" maxlength="120"></label>
+            <label class="rule-field">ลิงก์ HTTPS ของไฟล์เสียง<input v-model.trim="newCloudTrack.url" type="url" required maxlength="2000"></label>
+          </div>
+          <label class="preview-toggle"><input v-model="newCloudTrack.authorizedForPlayback" type="checkbox" required>ฉันมีสิทธิ์ใช้เสียงนี้ในการสตรีม</label>
+          <button type="submit" :disabled="busy || !connected">เพิ่มเพลง</button>
+        </form>
+      </section>
+      <section v-else class="panel rules-panel" aria-labelledby="rules-title">
         <h2 id="rules-title">กติกาการขอเพลงและโหมดเล่น YouTube</h2>
         <div class="rules-grid">
           <label class="rule-field">
