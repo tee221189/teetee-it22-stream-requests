@@ -10,9 +10,15 @@ const props = defineProps({
 });
 defineEmits(['select']);
 const search = ref('');
+const artist = ref('');
+const order = ref('default');
+const normalize = value => String(value ?? '').normalize('NFKC').toLocaleLowerCase('th');
+const artists = computed(() => [...new Set(props.tracks.map(t => t.artist).filter(Boolean))].sort((a,b) => a.localeCompare(b, 'th')));
 const matches = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase('th');
-  return props.tracks.filter(track => (track.title + ' ' + track.artist).toLocaleLowerCase('th').includes(query));
+  const terms = normalize(search.value).trim().split(/\s+/).filter(Boolean);
+  const result = props.tracks.filter(track => (!artist.value || track.artist === artist.value) && terms.every(term => normalize(`${track.title ?? ''} ${track.artist ?? ''}`).includes(term)));
+  if (order.value !== 'default') result.sort((a,b) => String(a[order.value] ?? '').localeCompare(String(b[order.value] ?? ''), 'th'));
+  return result;
 });
 </script>
 
@@ -21,6 +27,9 @@ const matches = computed(() => {
     <span>ค้นหาเพลง</span>
     <input id="search" v-model="search" type="search" placeholder="ชื่อเพลงหรือศิลปิน">
   </label>
+  <label class="search"><span>ศิลปิน</span><select v-model="artist"><option value="">ทั้งหมด</option><option v-for="name in artists" :key="name" :value="name">{{ name }}</option></select></label>
+  <label class="search"><span>เรียงตาม</span><select v-model="order"><option value="default">ค่าเริ่มต้น</option><option value="title">ชื่อเพลง</option><option value="artist">ศิลปิน</option></select></label>
+  <p class="muted" aria-live="polite">{{ matches.length }} / {{ tracks.length }} เพลง</p>
   <p v-if="loading" class="muted" role="status">กำลังโหลดคลังเพลง</p>
   <p v-else-if="unavailable" class="muted" role="status">เชื่อมต่อคลังเพลงไม่ได้</p>
   <p v-else-if="!matches.length" class="muted" role="status">
