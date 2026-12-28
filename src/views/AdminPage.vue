@@ -5,7 +5,6 @@ import SiteHeader from '../components/SiteHeader.vue';
 import CurrentTrack from '../components/CurrentTrack.vue';
 import OverlaySettings from '../components/OverlaySettings.vue';
 import QueuePanel from '../components/QueuePanel.vue';
-import YouTubePlayer from '../components/YouTubePlayer.vue';
 import { useQueue } from '../composables/useQueue.js';
 import '../styles/admin.css';
 
@@ -38,18 +37,9 @@ const maxDurationSeconds = ref(300);
 const playbackMode = ref('ytdlp');
 const cookiesBrowser = ref('');
 const ytDlpAvailable = ref(false);
-const previewAdminAudio = ref(false);
-const previewAdminYouTube = ref(false);
-const previewAudioEl = ref(null);
 
 const bannedTracks = computed(() => queue.value?.bannedTracks ?? []);
 const bannedRequesters = computed(() => queue.value?.bannedRequesters ?? []);
-const ytdlpAudioSrc = computed(() => {
-  const current = queue.value?.current;
-  if (!previewAdminAudio.value || !obsKey.value || !current || current.audioStatus !== 'ready') return '';
-  if (queue.value?.playbackMode !== 'ytdlp' && current.track?.source === 'youtube') return '';
-  return `/audio/${current.id}?key=${encodeURIComponent(obsKey.value)}`;
-});
 
 watch(() => queue.value?.volume, value => {
   if (value !== undefined && !adjusting.value) volume.value = value;
@@ -63,21 +53,6 @@ watch(() => queue.value?.playbackMode, value => {
 watch(() => queue.value?.cookiesBrowser, value => {
   if (value !== undefined) cookiesBrowser.value = value;
 });
-
-watch([previewAudioEl, ytdlpAudioSrc, () => queue.value?.paused, volume], ([audio, src, paused, vol]) => {
-  if (!audio) return;
-  if (!src) {
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
-    return;
-  }
-  const fullSrc = location.origin + src;
-  if (audio.src !== fullSrc) audio.src = src;
-  audio.volume = vol / 100;
-  if (paused) audio.pause();
-  else audio.play().catch(() => {});
-}, { flush: 'post' });
 
 async function loadAdminSettings() {
   const result = await api('admin', { auth: true });
@@ -167,22 +142,6 @@ onMounted(async () => {
       <p id="access" role="status">{{ access }}</p>
     </div>
     <template v-if="queue">
-      <YouTubePlayer
-        v-if="previewAdminYouTube && (cloudMode || queue.playbackMode === 'iframe')"
-        :key="queue.current?.id ?? 'empty'"
-        :item="queue.current"
-        :obs-key="obsKey"
-        :paused="queue.paused"
-        :volume="volume"
-        :max-duration-seconds="queue.maxDurationSeconds"
-        :enabled="true"
-        :allow-fallback-ytdlp="!cloudMode"
-        @ended="autoAdvance($event)"
-        @playback-failed="autoAdvance($event, 'ข้ามรายการอัตโนมัติ: ตัวเล่น YouTube หยุดทำงาน (รหัส 5)')"
-        @too-long="autoAdvance($event.id, 'ข้ามเพลงอัตโนมัติ: คลิปยาวเกิน ' + Math.floor(queue.maxDurationSeconds / 60) + ' นาที')"
-        @embed-blocked="handleEmbedBlocked($event)"
-        @player-error="feedback = $event.message"
-      />
       <div id="controls" class="columns">
         <section class="panel">
           <h2>เพลงบนสตรีม</h2>
@@ -220,20 +179,6 @@ onMounted(async () => {
               {{ queue.accepting ? 'ปิดรับคำขอ' : 'เปิดรับคำขอ' }}
             </button>
             <button v-if="!cloudMode" id="scan" type="button" :disabled="busy || !connected" @click="act('scan')">สแกนคลังเพลง</button>
-          </div>
-          <div v-if="cloudMode || queue.playbackMode === 'iframe'" class="admin-preview-audio">
-            <label class="preview-toggle">
-              <input v-model="previewAdminYouTube" type="checkbox">
-              เปิดเล่น YouTube ในหน้า Admin ด้วย (ปิดไว้เมื่อใช้เสียงจาก Browser Source /obs เพื่อกันเสียงซ้อน)
-            </label>
-          </div>
-          <div v-if="(cloudMode && queue.current?.track?.source !== 'youtube') || queue.playbackMode === 'ytdlp'" class="admin-preview-audio">
-            <label class="preview-toggle">
-              <input v-model="previewAdminAudio" type="checkbox">
-              ฟังเสียงตัวอย่างในหน้า Admin ด้วย (ปิดไว้เมื่อเปิด OBS เพื่อกันเสียงซ้อน)
-            </label>
-            <audio v-show="ytdlpAudioSrc" ref="previewAudioEl" controls class="yt-fallback-audio"
-              @ended="cloudMode && ytdlpAudioSrc && autoAdvance(queue.current?.id)"></audio>
           </div>
           <p id="feedback" class="feedback" role="status">{{ connected ? feedback : 'กำลังเชื่อมต่อใหม่' }}</p>
         </section>
@@ -309,6 +254,18 @@ onMounted(async () => {
         </div>
       </section>
     </template>
-    <OverlaySettings v-if="obsKey" :obs-key="obsKey" :current="queue?.current" :paused="queue?.paused" />
+    <OverlaySettings
+      v-if="obsKey"
+      :obs-key="obsKey"
+      :current="queue?.current"
+      :paused="queue?.paused"
+      :volume="volume"
+      :max-duration-seconds="queue?.maxDurationSeconds ?? 300"
+      :playback-mode="queue?.playbackMode ?? 'iframe'"
+      @ended="autoAdvance($event)"
+      @too-long="autoAdvance($event.id, 'ข้ามเพลงอัตโนมัติ: คลิปยาวเกิน ' + Math.floor((queue?.maxDurationSeconds ?? 300) / 60) + ' นาที')"
+      @embed-blocked="handleEmbedBlocked($event)"
+      @player-error="feedback = $event.message"
+    />
   </main>
 </template>

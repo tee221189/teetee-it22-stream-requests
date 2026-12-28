@@ -3,19 +3,32 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { layouts, makeOverlayUrl, normalizeOverlaySettings } from '../overlaySettings.js';
 import { useVirtualDj } from '../composables/useVirtualDj.js';
 import ObsWidget from './ObsWidget.vue';
+import YouTubePlayer from './YouTubePlayer.vue';
 import '../styles/overlay-settings.css';
 
 const props = defineProps({
   obsKey: { type: String, required: true },
   current: { type: Object, default: null },
   paused: Boolean,
+  volume: { type: Number, default: 65 },
+  maxDurationSeconds: { type: Number, default: 300 },
+  playbackMode: { type: String, default: 'iframe' },
 });
+const emit = defineEmits(['ended', 'tooLong', 'embedBlocked', 'playerError']);
+
 const storageKey = 'teetee.overlaySettings';
+const autoplayStorageKey = 'teetee.overlayAutoplay';
 const cloudMode = import.meta.env.MODE === 'vercel';
 const example = { track: { title: 'เพลงตัวอย่าง', artist: 'TEETEE IT22' }, name: 'เพื่อนในแชต' };
 const preferences = ref(loadSettings());
+const autoPlay = ref(loadAutoplay());
 const copyFeedback = ref('');
 const linkInput = ref(null);
+const previewAudioEl = ref(null);
+const ytPlayer = ref(null);
+const ytState = ref({ state: 'loading', message: '' });
+const audioBlocked = ref(false);
+
 const selectedLayout = computed(() => layouts.find(layout => layout.id === preferences.value.layout));
 const link = computed(() => makeOverlayUrl(location.origin, props.obsKey, preferences.value));
 const usesVirtualDj = computed(() => preferences.value.source !== 'queue');
@@ -23,10 +36,40 @@ const usesQueue = computed(() => preferences.value.source !== 'virtualdj');
 const { item: virtualDjItem, message: virtualDjMessage, start: startVirtualDj } = useVirtualDj(() => usesVirtualDj.value);
 const previewQueueItem = computed(() => usesQueue.value ? props.current : null);
 const previewItem = computed(() => previewQueueItem.value ?? (usesVirtualDj.value ? virtualDjItem.value : null));
+
+const isYouTubeIframe = computed(() => (
+  Boolean(previewQueueItem.value)
+  && previewQueueItem.value.track?.source === 'youtube'
+  && (cloudMode || props.playbackMode === 'iframe')
+));
+const directAudioSrc = computed(() => {
+  const item = previewQueueItem.value;
+  if (!autoPlay.value || !item || isYouTubeIframe.value || item.audioStatus !== 'ready' || !props.obsKey) return '';
+  return `/audio/${item.id}?key=${encodeURIComponent(props.obsKey)}`;
+});
+
 const previewStatus = computed(() => {
-  if (previewQueueItem.value) return props.paused ? 'พักเพลง' : 'กำลังเล่น';
+  if (previewQueueItem.value) {
+    if (props.paused) return 'พักเพลง';
+    if (autoPlay.value && isYouTubeIframe.value) {
+      if (ytState.value.state === 'playing') return 'กำลังเล่น';
+      if (ytState.value.state === 'blocked' || ytState.value.state === 'error') {
+        return ytState.value.message || 'กดเล่นเพื่อเปิดเสียง';
+      }
+      return 'กำลังโหลดเพลง';
+    }
+    if (autoPlay.value && audioBlocked.value) return 'กดเล่นเพื่อเปิดเสียง';
+    return 'กำลังเล่น';
+  }
   return usesVirtualDj.value ? 'VirtualDJ · เพลงล่าสุด' : 'กำลังเล่น';
 });
+
+const needsStartClick = computed(() => (
+  autoPlay.value
+  && Boolean(previewQueueItem.value)
+  && !props.paused
+  && ((isYouTubeIframe.value && ytState.value.state === 'blocked') || (!isYouTubeIframe.value && audioBlocked.value))
+));
 
 onMounted(startVirtualDj);
 
@@ -40,6 +83,15 @@ function loadSettings() {
   }
 }
 
+function loadAutoplay() {
+  try {
+    const saved = localStorage.getItem(autoplayStorageKey);
+    return saved === null ? true : saved === '1';
+  } catch {
+    return true;
+  }
+}
+
 watch(preferences, value => {
   copyFeedback.value = '';
   try {
@@ -48,6 +100,54 @@ watch(preferences, value => {
     // The settings can still be applied using the copied URL.
   }
 }, { deep: true });
+
+watch(autoPlay, value => {
+  audioBlocked.value = false;
+  ytState.value = { state: 'loading', message: '' };
+  try {
+    localStorage.setItem(autoplayStorageKey, value ? '1' : '0');
+  } catch {}
+});
+
+watch(() => previewQueueItem.value?.id, () => {
+  audioBlocked.value = false;
+  ytState.value = { state: 'loading', message: '' };
+});
+
+watch([previewAudioEl, directAudioSrc, () => props.paused, () => props.volume], ([audio, src, paused, vol]) => {
+  if (!audio) return;
+  if (!src) {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    return;
+  }
+  const fullSrc = location.origin + src;
+  if (audio.src !== fullSrc) audio.src = src;
+  audio.volume = vol / 100;
+  if (paused) {
+    audio.pause();
+    audioBlocked.value = false;
+  } else {
+    audio.play()
+      .then(() => { audioBlocked.value = false; })
+      .catch(error => {
+        if (error?.name === 'NotAllowedError') audioBlocked.value = true;
+      });
+  }
+}, { flush: 'post' });
+
+function startPlaybackNow() {
+  if (isYouTubeIframe.value) {
+    ytPlayer.value?.forceStartPlayback?.();
+    return;
+  }
+  const audio = previewAudioEl.value;
+  if (!audio) return;
+  audioBlocked.value = false;
+  audio.volume = props.volume / 100;
+  audio.play().catch(() => {});
+}
 
 async function copyLink() {
   try {
@@ -63,7 +163,13 @@ async function copyLink() {
 
 <template>
   <section class="panel overlay-settings" aria-labelledby="overlay-settings-title">
-    <h2 id="overlay-settings-title">ตั้งค่าวิดเจ็ต OBS</h2>
+    <div class="overlay-settings-heading">
+      <h2 id="overlay-settings-title">ตั้งค่าวิดเจ็ต OBS</h2>
+      <label v-if="usesQueue" class="autoplay-toggle">
+        <input id="overlay-autoplay" v-model="autoPlay" type="checkbox">
+        เล่นเพลงอัตโนมัติและต่อเพลงถัดไป
+      </label>
+    </div>
     <div class="overlay-settings-grid">
       <div class="overlay-options">
         <label v-if="!cloudMode" class="overlay-source">
@@ -93,8 +199,36 @@ async function copyLink() {
         </div>
         <div id="overlay-preview" class="overlay-preview">
           <ObsWidget :item="previewItem ?? example" :status="previewStatus"
-            :layout="preferences.layout" :show-requester="usesQueue && preferences.showRequester" />
+            :layout="preferences.layout" :show-requester="usesQueue && preferences.showRequester">
+            <button v-if="needsStartClick" id="overlay-play-now" type="button" @click="startPlaybackNow">
+              เล่นเพลง
+            </button>
+          </ObsWidget>
         </div>
+        <YouTubePlayer
+          v-if="autoPlay && isYouTubeIframe && previewQueueItem"
+          :key="previewQueueItem.id"
+          ref="ytPlayer"
+          headless
+          :item="previewQueueItem"
+          :obs-key="obsKey"
+          :paused="paused"
+          :volume="volume"
+          :max-duration-seconds="maxDurationSeconds"
+          :enabled="true"
+          :allow-fallback-ytdlp="!cloudMode"
+          @ended="emit('ended', $event)"
+          @playback-failed="emit('ended', $event)"
+          @too-long="emit('tooLong', $event)"
+          @embed-blocked="emit('embedBlocked', $event)"
+          @player-error="emit('playerError', $event)"
+          @status-change="ytState = $event"
+        />
+        <audio v-show="false" ref="previewAudioEl" preload="auto"
+          @ended="previewQueueItem && emit('ended', previewQueueItem.id)"></audio>
+        <p v-if="autoPlay && usesQueue" class="overlay-source-status muted" role="status">
+          เมื่อเปิดหน้านี้ไว้ เพลงในคิวจะเล่นและต่อเพลงถัดไปอัตโนมัติ (ปิดช่องด้านบนได้หากใช้เสียงจาก Browser Source /obs เพื่อกันเสียงซ้อน)
+        </p>
         <p v-if="usesVirtualDj" class="overlay-source-status muted" role="status">{{ virtualDjMessage }}</p>
       </div>
     </div>
