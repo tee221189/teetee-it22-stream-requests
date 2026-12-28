@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../locale.js';
 import { computed } from 'vue';
 
 const props = defineProps({
@@ -18,7 +19,7 @@ const durationText = computed(() => {
 const details = computed(() => [
   props.track.artist,
   durationText.value,
-  props.requester && ('ขอโดย ' + props.requester),
+  props.requester && t('ขอโดย {name}', { name: props.requester }),
   props.extra,
 ].filter(Boolean).join(' · '));
 </script>

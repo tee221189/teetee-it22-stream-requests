@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../locale.js';
 import { computed, onScopeDispose, ref } from 'vue';
 import { api } from '../api.js';
 import SongLabels from './SongLabels.vue';
@@ -55,19 +56,19 @@ onScopeDispose(() => activeController?.abort());
 <template>
   <div class="youtube-search">
     <label class="search" for="youtube-search">
-      <span>ค้นหาจาก YouTube (ความยาวสูงสุด {{ maxMinutes }} นาที)</span>
+      <span>{{ t('ค้นหาจาก YouTube (ความยาวสูงสุด {minutes} นาที)', { minutes: maxMinutes }) }}</span>
       <div class="yt-search-row">
         <input id="youtube-search" v-model="query" type="search"
-          placeholder="ชื่อเพลง ศิลปิน หรือวางลิงก์ YouTube"
+          :placeholder="t('ชื่อเพลง ศิลปิน หรือวางลิงก์ YouTube')"
           @keydown.enter.prevent="runSearch">
         <button id="youtube-search-btn" type="button" :disabled="loading" @click="runSearch">
-          {{ loading ? 'กำลังค้นหา...' : 'ค้นหา' }}
+          {{ loading ? t('กำลังค้นหา...') : t('ค้นหา') }}
         </button>
       </div>
     </label>
-    <p v-if="loading" class="muted" role="status">กำลังค้นหาเพลงจาก YouTube...</p>
-    <p v-else-if="error" class="muted" role="status">{{ error }}</p>
-    <p v-else-if="searched && !results.length" class="muted" role="status">ไม่พบเพลงที่ตรงกับคำค้นหา (หรือยาวเกิน {{ maxMinutes }} นาที)</p>
+    <p v-if="loading" class="muted" role="status">{{ t('กำลังค้นหาเพลงจาก YouTube...') }}</p>
+    <p v-else-if="error" class="muted" role="status">{{ t(error) }}</p>
+    <p v-else-if="searched && !results.length" class="muted" role="status">{{ t('ไม่พบเพลงที่ตรงกับคำค้นหา (หรือยาวเกิน {minutes} นาที)', { minutes: maxMinutes }) }}</p>
     <ul v-if="results.length && !loading" id="youtube-results" class="library-list">
       <li v-for="track in results" :key="track.id">
         <button type="button" class="song-row song-option"
@@ -75,7 +76,7 @@ onScopeDispose(() => activeController?.abort());
           :aria-pressed="selected === track.id"
           @click="!isBanned(track) && emit('select', track)">
           <span class="note" aria-hidden="true">▶</span>
-          <SongLabels :track="track" :extra="isBanned(track) ? 'ถูกแบน' : ''" />
+          <SongLabels :track="track" :extra="isBanned(track) ? t('ถูกแบน') : ''" />
           <span class="select-icon" aria-hidden="true">{{ isBanned(track) ? '×' : '+' }}</span>
         </button>
       </li>

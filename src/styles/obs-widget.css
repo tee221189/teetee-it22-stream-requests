@@ -19,3 +19,21 @@
 .obs-widget--bar .obs-widget-art { width: 40px; height: 40px; border-radius: 6px; }
 .obs-widget--bar .obs-widget-title { font-size: 1rem; }
 .obs-widget--bar .obs-widget-status, .obs-widget--bar .obs-widget-meta { font-size: .77rem; line-height: 1.2; }
+.obs-widget {
+  color: #fff;
+  background: linear-gradient(116deg, var(--overlay-background), color-mix(in srgb, var(--overlay-background), #000 22%));
+  border-color: var(--overlay-accent);
+  box-shadow: inset 0 -2px var(--overlay-accent);
+}
+.obs-widget-status { color: var(--overlay-accent); }
+.obs-widget--minimal { max-width: 540px; text-shadow: 0 1px 3px #000; border: 0; border-left: 4px solid var(--overlay-accent); border-radius: 6px; box-shadow: none; }
+.obs-widget--minimal .obs-widget-title { font-size: 1.18rem; }
+.obs-progress { display: block; width: 100%; height: .4rem; margin-top: .3rem; accent-color: var(--overlay-accent); }
+.obs-next { margin-top: .25rem; }
+.motion-fade { animation: fade-in .3s ease both; }
+.motion-slide { animation: slide-in .35s ease both; }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes slide-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  .motion-fade, .motion-slide { animation: none; }
+}

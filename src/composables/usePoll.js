@@ -10,6 +10,8 @@ export function usePoll(task, interval) {
     controller = new AbortController();
     try {
       await task(controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted) console.warn('Polling failed; retrying', error);
     } finally {
       if (active) timer = setTimeout(poll, interval);
     }
