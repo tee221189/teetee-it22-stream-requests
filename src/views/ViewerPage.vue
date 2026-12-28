@@ -20,6 +20,19 @@ const loading = ref(true);
 const unavailable = ref(false);
 const busy = ref(false);
 const feedback = ref('');
+const history = ref([]);
+try {
+  const saved = JSON.parse(localStorage.getItem('teetee.requestHistory') || '[]');
+  if (Array.isArray(saved)) history.value = saved.filter(item => item && typeof item.title === 'string' && Number.isFinite(item.at)).slice(0, 100);
+} catch {}
+function clearHistory() {
+  history.value = [];
+  try { localStorage.removeItem('teetee.requestHistory'); } catch {}
+}
+function recordRequest(track) {
+  history.value = [{ title: String(track.title ?? ''), artist: String(track.artist ?? ''), at: Date.now() }, ...history.value].slice(0, 100);
+  try { localStorage.setItem('teetee.requestHistory', JSON.stringify(history.value)); } catch {}
+}
 const canControl = ref(false);
 const controlling = ref(false);
 const controlFeedback = ref('');
@@ -89,6 +102,7 @@ async function send(name) {
       ? { youtube: selectedTrack.value, name }
       : { id: selectedTrack.value.id, name };
     await update('request', { body });
+    recordRequest(selectedTrack.value);
     selectedTrack.value = null;
     feedback.value = 'ส่งเพลงเข้าคิวแล้ว';
   } catch (error) {
@@ -152,6 +166,14 @@ onMounted(() => {
         <ViewerPlaybackControls v-if="canControl && queue" :queue="queue" :disabled="controlling || !connected"
           :feedback="controlFeedback" @control="control" />
         <QueuePanel :items="queue?.pending ?? []" />
+        <section class="panel" aria-label="ประวัติการขอเพลง">
+          <h2>ประวัติการขอเพลงของคุณ</h2>
+          <p v-if="!history.length" class="muted">ยังไม่มีประวัติ</p>
+          <template v-else>
+            <button type="button" @click="clearHistory">ล้างประวัติ</button>
+            <ol><li v-for="(entry, index) in history" :key="entry.at + '-' + index">{{ entry.title }} — {{ entry.artist }} <small>{{ new Date(entry.at).toLocaleString('th-TH') }}</small></li></ol>
+          </template>
+        </section>
       </aside>
     </div>
   </main>
